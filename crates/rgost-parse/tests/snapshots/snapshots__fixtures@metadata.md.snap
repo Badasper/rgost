@@ -1,0 +1,13 @@
+---
+source: crates/rgost-parse/tests/snapshots.rs
+expression: out
+input_file: crates/rgost-parse/tests/fixtures/metadata.md
+---
+мета обозначение: АБВГ.000000.001 ПЗ
+мета наименование: Изделие
+мета документ: Пояснительная записка
+мета подпись developer: Иванов И. И.
+мета нумерация: Continuous
+мета рамка: false
+мета титульный лист: true
+раздел 1 «Раздел» [h1]

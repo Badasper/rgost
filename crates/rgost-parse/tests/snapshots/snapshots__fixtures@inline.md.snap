@@ -1,0 +1,7 @@
+---
+source: crates/rgost-parse/tests/snapshots.rs
+expression: out
+input_file: crates/rgost-parse/tests/fixtures/inline.md
+---
+раздел 1 «Строчные элементы» [h1]
+  абзац: Обычный *курсив*, **полужирный**, `код`, H~2~O, x^2^ и [ссылка](https://example.com). Перенос строки ↵ жёсткий и мягкий перенос.

@@ -1,0 +1,16 @@
+---
+source: crates/rgost-parse/tests/snapshots.rs
+expression: out
+input_file: crates/rgost-parse/tests/fixtures/labels-duplicate.md
+---
+раздел 1 «Раздел» #sec:x [h1]
+  таблица 1 «Первая» #tbl:x: 1 гр. × 0 стр.
+    | a |
+  таблица 2 «Вторая» #tbl:x: 1 гр. × 0 стр.
+    | b |
+раздел 2 «Ещё раздел» #sec:x [h1]
+  абзац: Ссылка {@tbl:x→1}.
+
+диагностики:
+10:1: ошибка[label::duplicate]: метка #tbl:x уже определена выше
+13:1: ошибка[label::duplicate]: метка #sec:x уже определена выше

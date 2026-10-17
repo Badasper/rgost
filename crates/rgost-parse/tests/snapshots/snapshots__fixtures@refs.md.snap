@@ -1,0 +1,15 @@
+---
+source: crates/rgost-parse/tests/snapshots.rs
+expression: out
+input_file: crates/rgost-parse/tests/fixtures/refs.md
+---
+раздел 1 «Введение» #sec:intro [h1]
+  раздел 1.1 «Термины» #sec:terms [h2]
+    абзац: Ссылки: раздел {@sec:intro→1}, подраздел {@sec:terms→1.1}. В конце предложения {@sec:terms→1.1}.
+    абзац: Почта user@sec:x не ссылка, @foo:bar тоже, а {@tbl:missing→?} — несуществующая.
+    абзац: Ссылка в **полужирном {@sec:intro→1}** и в *курсиве {@sec:terms→1.1}*.
+раздел без номера «Ненумерованный» #sec:unnum [h1]
+  абзац: Ссылка на ненумерованный: {@sec:unnum→«Ненумерованный»}.
+
+диагностики:
+7:46: предупреждение[ref::unresolved]: ссылка на несуществующую метку #tbl:missing

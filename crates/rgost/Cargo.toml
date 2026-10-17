@@ -1,0 +1,15 @@
+[package]
+name = "rgost"
+description = "rgost: операции над документом, общие для CLI и MCP-сервера"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+rgost-core.workspace = true
+rgost-parse.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

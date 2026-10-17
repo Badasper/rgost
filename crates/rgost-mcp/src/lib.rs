@@ -1,0 +1,178 @@
+//! MCP-сервер rgost.
+//!
+//! Через него агент (Claude Code и др.) сам проверяет работу rgost: собирает
+//! документ, получает диагностики `check`, смотрит IR и PNG страниц PDF.
+//! Каждый инструмент — тонкая обёртка над функцией из крейта [`rgost`].
+//!
+//! Транспорт — stdio: stdout занят протоколом, поэтому печатать в него нельзя.
+
+use std::path::{Path, PathBuf};
+
+use base64::Engine as _;
+use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
+use rmcp::{ErrorData, ServerHandler, ServiceExt, schemars, tool, tool_handler, tool_router};
+use serde::Deserialize;
+
+const INSTRUCTIONS: &str = "\
+Инструменты rgost — утилиты оформления текстовых документов по ГОСТ Р 2.105-2019. \
+Используй их, чтобы проверять результат изменений в коде rgost: build → render_page \
+для визуальной проверки страниц, check — для диагностик, dump_ir — для отладки разбора. \
+Относительные пути считаются от корня репозитория. \
+Сервер запускается через `cargo run`, поэтому после правок кода его нужно переподключить.";
+
+/// Параметры инструмента `profile`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ProfileParams {
+    /// Путь к TOML-профилю. Без него — встроенный ГОСТ Р 2.105-2019.
+    pub path: Option<String>,
+}
+
+/// Параметры инструментов, работающих с исходником документа.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct InputParams {
+    /// Путь к исходнику документа (.md).
+    pub input: String,
+}
+
+/// Параметры инструмента `build`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct BuildParams {
+    /// Путь к исходнику документа (.md).
+    pub input: String,
+    /// Куда записать PDF. По умолчанию — рядом с исходником.
+    pub output: Option<String>,
+}
+
+/// Параметры инструмента `render_page`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RenderPageParams {
+    /// Путь к PDF.
+    pub pdf: String,
+    /// Номер страницы, начиная с 1.
+    pub page: usize,
+}
+
+/// MCP-сервер rgost.
+#[derive(Debug, Clone)]
+pub struct RgostServer {
+    tool_router: ToolRouter<Self>,
+}
+
+impl Default for RgostServer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[tool_router(router = tool_router)]
+impl RgostServer {
+    /// Создаёт сервер со всеми инструментами.
+    pub fn new() -> Self {
+        Self {
+            tool_router: Self::tool_router(),
+        }
+    }
+
+    /// Действующий профиль оформления (поля, кегль, интервалы) в JSON.
+    #[tool(name = "profile")]
+    async fn profile(
+        &self,
+        Parameters(p): Parameters<ProfileParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let path = p.path.map(PathBuf::from);
+        Ok(respond(rgost::load_profile(path.as_deref()), |profile| {
+            let json = serde_json::to_string_pretty(&profile)
+                .expect("профиль всегда сериализуется в JSON");
+            vec![ContentBlock::text(json)]
+        }))
+    }
+
+    /// Проверяет документ на соответствие ГОСТ Р 2.105-2019 и возвращает диагностики.
+    #[tool(name = "check")]
+    async fn check(
+        &self,
+        Parameters(p): Parameters<InputParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        Ok(respond(rgost::check(Path::new(&p.input)), |()| {
+            vec![ContentBlock::text("нарушений не найдено")]
+        }))
+    }
+
+    /// Собирает PDF из исходника и возвращает путь к файлу.
+    #[tool(name = "build")]
+    async fn build(
+        &self,
+        Parameters(p): Parameters<BuildParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let output = p.output.map(PathBuf::from);
+        Ok(respond(
+            rgost::build(Path::new(&p.input), output.as_deref()),
+            |pdf| vec![ContentBlock::text(pdf.display().to_string())],
+        ))
+    }
+
+    /// Промежуточное представление документа (IR) — нумерация, метки, ссылки.
+    #[tool(name = "dump_ir")]
+    async fn dump_ir(
+        &self,
+        Parameters(p): Parameters<InputParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        Ok(respond(rgost::dump_ir(Path::new(&p.input)), |ir| {
+            vec![ContentBlock::text(ir)]
+        }))
+    }
+
+    /// Страница PDF как PNG-изображение — чтобы увидеть вёрстку глазами.
+    #[tool(name = "render_page")]
+    async fn render_page(
+        &self,
+        Parameters(p): Parameters<RenderPageParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        Ok(respond(
+            rgost::render_page(Path::new(&p.pdf), p.page),
+            |png| {
+                let data = base64::engine::general_purpose::STANDARD.encode(png);
+                vec![ContentBlock::image(data, "image/png")]
+            },
+        ))
+    }
+}
+
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for RgostServer {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("rgost", env!("CARGO_PKG_VERSION")))
+            .with_instructions(INSTRUCTIONS)
+    }
+}
+
+/// Ошибки rgost — это результат инструмента (агент его видит и чинит),
+/// а не ошибка протокола MCP.
+fn respond<T>(result: rgost::Result<T>, ok: impl FnOnce(T) -> Vec<ContentBlock>) -> CallToolResult {
+    match result {
+        Ok(value) => CallToolResult::success(ok(value)),
+        Err(err) => CallToolResult::error(vec![ContentBlock::text(error_chain(&err))]),
+    }
+}
+
+/// Сообщение ошибки вместе со всеми причинами: «A: B: C».
+fn error_chain(err: &dyn std::error::Error) -> String {
+    let mut msg = err.to_string();
+    let mut source = err.source();
+    while let Some(cause) = source {
+        msg.push_str(": ");
+        msg.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    msg
+}
+
+/// Запускает сервер на stdin/stdout и ждёт, пока клиент отключится.
+pub async fn serve_stdio() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let service = RgostServer::new().serve(rmcp::transport::stdio()).await?;
+    service.waiting().await?;
+    Ok(())
+}

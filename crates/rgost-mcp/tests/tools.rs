@@ -1,0 +1,99 @@
+//! Сквозная проверка MCP-сервера: настоящий клиент rmcp ходит к серверу по
+//! in-memory каналу — так же, как агент по stdio.
+
+use rgost_mcp::RgostServer;
+use rmcp::model::{CallToolRequestParams, CallToolResult};
+use rmcp::service::RunningService;
+use rmcp::{RoleClient, ServiceExt};
+use serde_json::{Map, Value, json};
+
+async fn connect() -> RunningService<RoleClient, ()> {
+    let (server_io, client_io) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move {
+        let server = RgostServer::new().serve(server_io).await?;
+        server.waiting().await?;
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    });
+    ().serve(client_io).await.expect("клиент подключился")
+}
+
+async fn call(
+    client: &RunningService<RoleClient, ()>,
+    tool: &'static str,
+    args: Value,
+) -> CallToolResult {
+    let args: Map<String, Value> = serde_json::from_value(args).unwrap();
+    client
+        .call_tool(CallToolRequestParams::new(tool).with_arguments(args))
+        .await
+        .expect("вызов инструмента дошёл до сервера")
+}
+
+fn text(result: &CallToolResult) -> &str {
+    &result.content[0].as_text().expect("текстовый ответ").text
+}
+
+#[tokio::test]
+async fn lists_all_tools() {
+    let client = connect().await;
+    let mut names: Vec<_> = client
+        .list_all_tools()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|t| t.name.into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        ["build", "check", "dump_ir", "profile", "render_page"]
+    );
+}
+
+#[tokio::test]
+async fn profile_returns_builtin_gost() {
+    let client = connect().await;
+    let result = call(&client, "profile", json!({})).await;
+    assert_ne!(result.is_error, Some(true));
+    let profile: Value = serde_json::from_str(text(&result)).unwrap();
+    assert_eq!(profile["frame"]["left"], json!(20.0));
+    assert_eq!(profile["numbering"]["objects"], json!("continuous"));
+}
+
+#[tokio::test]
+async fn missing_profile_is_tool_error_with_cause() {
+    let client = connect().await;
+    let result = call(&client, "profile", json!({ "path": "нет-такого.toml" })).await;
+    assert_eq!(result.is_error, Some(true));
+    assert!(text(&result).starts_with("не удалось прочитать нет-такого.toml: "));
+}
+
+#[tokio::test]
+async fn unimplemented_tool_names_its_stage() {
+    let client = connect().await;
+    let result = call(&client, "check", json!({ "input": "doc.md" })).await;
+    assert_eq!(result.is_error, Some(true));
+    assert_eq!(
+        text(&result),
+        "`check` ещё не реализовано (этап M3 в docs/PRD.md)"
+    );
+}
+
+#[tokio::test]
+async fn dump_ir_numbers_demo_document() {
+    let client = connect().await;
+    let demo = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/demo/document.md"
+    );
+    let result = call(&client, "dump_ir", json!({ "input": demo })).await;
+    assert_ne!(result.is_error, Some(true), "{}", text(&result));
+    let ir = text(&result);
+    assert!(ir.contains("раздел 2.2 «Расчёт стоимости»"));
+    assert!(ir.contains("приложение А (обязательное) «Схемы подключения» #app:schemes"));
+    assert!(ir.contains("{@eq:cost→(1)}"));
+    assert!(
+        !ir.contains("диагностики:"),
+        "демо-документ без замечаний:\n{ir}"
+    );
+}

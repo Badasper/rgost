@@ -1,0 +1,21 @@
+---
+source: crates/rgost-parse/tests/snapshots.rs
+expression: out
+input_file: crates/rgost-parse/tests/fixtures/per-section.md
+---
+мета нумерация: PerSection
+раздел 1 «Первый» [h1]
+  таблица 1.1 «Т1» #tbl:one: 1 гр. × 0 стр.
+    | a |
+  рисунок 1.1 «Р1»: r.png
+  формула (1.1): a
+раздел 2 «Второй» [h1]
+  таблица 2.1 «Т2» #tbl:two: 1 гр. × 0 стр.
+    | b |
+  таблица 2.2 «Т3»: 1 гр. × 0 стр.
+    | c |
+  формула (2.1) #eq:b: b
+  абзац: Ссылки: {@tbl:one→1.1}, {@tbl:two→2.1}, {@eq:b→(2.1)}.
+приложение А (справочное) «Приложение» [h1]
+  таблица А.1 «ТА»: 1 гр. × 0 стр.
+    | d |

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "rgost": {
+      "command": "cargo",
+      "args": ["run", "--quiet", "--package", "rgost-cli", "--", "mcp"]
+    }
+  }
+}

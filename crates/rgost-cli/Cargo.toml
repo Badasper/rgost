@@ -1,0 +1,22 @@
+[package]
+name = "rgost-cli"
+description = "rgost: командная строка"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "rgost"
+path = "src/main.rs"
+
+[dependencies]
+rgost.workspace = true
+rgost-mcp.workspace = true
+clap.workspace = true
+miette.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true
