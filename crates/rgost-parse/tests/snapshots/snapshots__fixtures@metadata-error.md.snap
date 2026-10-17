@@ -6,4 +6,4 @@ input_file: crates/rgost-parse/tests/fixtures/metadata-error.md
 раздел 1 «Раздел» [h1]
 
 диагностики:
-4:1: ошибка[parse::metadata]: ошибка в метаданных: unknown field `author`, expected one of `designation`, `title`, `subtitle`, `organization`, `litera`
+4:1: ошибка[parse::metadata]: ошибка в метаданных: unknown field `author`, expected one of `designation`, `title`, `subtitle`, `organization`, `litera`, `version`

@@ -18,6 +18,7 @@ expression: markup
     subtitle: "Техническое задание",
     organization: "ООО «Пример»",
     litera: "О",
+    version: none,
     signatures: ("approver": "Кузнецов К. К.", "checker": "Петров П. П.", "developer": "Иванов И. И.", "norm_control": "Сидоров С. С.", ),
   ),
   frame: true,

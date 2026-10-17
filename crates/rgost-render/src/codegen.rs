@@ -444,12 +444,13 @@ fn meta_dict(doc: &Document<'_>) -> String {
         .map(|(role, name)| format!("{}: {}, ", str_lit(role), str_lit(name)))
         .collect();
     format!(
-        "(\n    designation: {},\n    title: {},\n    subtitle: {},\n    organization: {},\n    litera: {},\n    signatures: ({}),\n  )",
+        "(\n    designation: {},\n    title: {},\n    subtitle: {},\n    organization: {},\n    litera: {},\n    version: {},\n    signatures: ({}),\n  )",
         opt(&d.designation),
         opt(&d.title),
         opt(&d.subtitle),
         opt(&d.organization),
         opt(&d.litera),
+        opt(&d.version),
         if signatures.is_empty() {
             ":".to_owned()
         } else {

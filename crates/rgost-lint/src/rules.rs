@@ -22,6 +22,7 @@ pub fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(RefWord),
         Box::new(UnusedLabel),
         Box::new(MathSign),
+        Box::new(ChangeLogLast),
     ]
 }
 
@@ -33,7 +34,7 @@ impl Rule for Metadata {
         "gost::metadata"
     }
     fn clause(&self) -> &'static str {
-        "ГОСТ 2.104, раздел 8 ГОСТ Р 2.105-2019"
+        "ГОСТ Р 2.104-2023; раздел 8 ГОСТ Р 2.105-2019"
     }
     fn summary(&self) -> &'static str {
         "заполнены обозначение, наименование и подписи для основной надписи и титульного листа"
@@ -448,6 +449,46 @@ impl Rule for MathSign {
     }
 }
 
+/// Лист регистрации изменений — последним листом (п. Б.5 ГОСТ Р 2.503-2023).
+struct ChangeLogLast;
+
+impl Rule for ChangeLogLast {
+    fn code(&self) -> &'static str {
+        "gost::change-log-last"
+    }
+    fn clause(&self) -> &'static str {
+        "п. 5.1.8; п. Б.5 ГОСТ Р 2.503-2023"
+    }
+    fn summary(&self) -> &'static str {
+        "лист регистрации изменений помещают последним листом документа"
+    }
+    fn check(&self, cx: &Context<'_, '_>, out: &mut Vec<Diagnostic>) {
+        let body = &cx.doc.body;
+        let is_log = |b: &Block<'_>| {
+            matches!(b, Block::Section(s)
+                if plain_text(&s.title).trim().to_lowercase() == "лист регистрации изменений")
+        };
+        let Some(pos) = body.iter().position(is_log) else {
+            return;
+        };
+        if pos + 1 != body.len() {
+            let Block::Section(s) = &body[pos] else {
+                unreachable!()
+            };
+            out.push(
+                Diagnostic::warning(
+                    self.code(),
+                    "лист регистрации изменений должен быть последним листом документа",
+                    s.span,
+                )
+                .with_note(
+                    "перенесите раздел `# Лист регистрации изменений {.unnumbered}` в конец",
+                ),
+            );
+        }
+    }
+}
+
 /// Текстовые куски последовательности (без кода и формул).
 fn texts<'a>(seq: &'a [Inline<'_>]) -> Vec<&'a str> {
     let mut out = Vec::new();
@@ -660,6 +701,16 @@ mod tests {
         );
         // в таблицах знаки допустимы
         assert_clean("# Р\n\nВ таблице @tbl:t.\n\nTable: Т {#tbl:t}\n\n| t |\n|---|\n| -5 |\n");
+    }
+
+    #[test]
+    fn change_log_last() {
+        let log = "# Лист регистрации изменений {.unnumbered}\n";
+        assert_eq!(
+            codes(&format!("{log}\n# Раздел\n")),
+            ["gost::change-log-last"]
+        );
+        assert_clean(&format!("# Раздел\n\n{log}"));
     }
 
     #[test]

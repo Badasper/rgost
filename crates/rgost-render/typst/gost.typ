@@ -4,8 +4,8 @@
 // (`meta`); номера разделов, таблиц и т. п. уже посчитаны в rgost и
 // передаются готовыми строками.
 //
-// Размеры основных надписей — по ГОСТ 2.104, формы 2 и 2а (не сверены с текстом
-// стандарта, см. docs/PRD.md, 5.1).
+// Основные надписи — по ГОСТ Р 2.104-2023 (формы 2 и 2а), лист регистрации
+// изменений — по форме 3 ГОСТ Р 2.503-2023.
 
 #let thin = 0.25mm
 #let thick = 0.5mm
@@ -17,34 +17,58 @@
 #let field(body, size: 9pt) = text(size: size, hyphenate: false, body)
 #let change-headers = ([Изм.], [Лист], [№ докум.], [Подп.], [Дата])
 
-// Основная надпись по форме 2 — первый лист, 185 × 40 мм.
-#let form2(meta, sheet, sheets) = {
+// Основные надписи и дополнительные графы — по ГОСТ Р 2.104-2023,
+// приложение Б (формы 2 и 2а). Линии — основные и тонкие (п. 5.2).
+
+// Вертикальные и горизонтальные линии сетки: основная или тонкая.
+#let vl(x, start: 0, end: none, w: thick) = grid.vline(x: x, start: start, end: end, stroke: w)
+#let hl(y, start: 0, end: none, w: thin) = grid.hline(y: y, start: start, end: end, stroke: w)
+
+// Графа подписи: роль, фамилия, подпись, дата (графы 10–13).
+#let roles(meta) = {
   let s = meta.signatures
-  let roles = (
+  (
     ([Разраб.], s.at("developer", default: none)),
     ([Пров.], s.at("checker", default: none)),
-    ([Т. контр.], s.at("tech_control", default: none)),
+    // Третья строка в форме свободная; заполняется, если задан tech_control.
+    (if "tech_control" in s [Т. контр.], s.at("tech_control", default: none)),
     ([Н. контр.], s.at("norm_control", default: none)),
     ([Утв.], s.at("approver", default: none)),
   )
+}
+
+// Форма 2 — первый (заглавный) лист, 185 × 40 мм.
+#let form2(meta, sheet, sheets) = {
   let c = grid.cell
   grid(
-    columns: (7mm, 10mm, 23mm, 15mm, 10mm, 70mm, 5mm, 5mm, 5mm, 15mm, 20mm),
+    //        7    10    23    15    10    70    5    5    5   15    10    10
+    columns: (7mm, 10mm, 23mm, 15mm, 10mm, 70mm, 5mm, 5mm, 5mm, 15mm, 10mm, 10mm),
     rows: (5mm,) * 8,
-    stroke: thin,
+    stroke: none,
     align: center + horizon,
     inset: 0.5mm,
-    // Графа 2 — обозначение документа.
-    c(x: 5, y: 0, colspan: 6, rowspan: 3, field(size: 14pt, or-empty(meta.designation))),
+    // Левая часть: графы изменений (14–18) и подписей (10–13).
+    ..range(1, 6).map(x => vl(x, end: 3)),
+    ..range(2, 6).map(x => vl(x, start: 3)),
+    hl(1, end: 5), hl(2, end: 5),
+    hl(3, w: thick),
+    ..range(4, 8).map(y => hl(y, end: 5)),
     ..change-headers.enumerate().map(((i, t)) => c(x: i, y: 2, field(size: 7pt, t))),
-    ..roles
+    ..roles(meta)
       .enumerate()
       .map(((i, (role, name))) => (
         c(x: 0, y: 3 + i, colspan: 2, align: left + horizon, field(size: 7pt, role)),
         c(x: 2, y: 3 + i, align: left + horizon, field(size: 7pt, or-empty(name))),
       ))
       .flatten(),
-    // Графа 1 — наименование изделия и документа.
+    // Графа 2 — обозначение; графа 35 — версия.
+    c(x: 5, y: 0, colspan: 6, rowspan: 3, field(size: 14pt, or-empty(meta.designation))),
+    vl(11, end: 3, w: thin),
+    hl(1, start: 11),
+    c(x: 11, y: 0, field(size: 6pt)[Вер.]),
+    c(x: 11, y: 1, rowspan: 2, field(or-empty(meta.version))),
+    // Графа 1 — наименование.
+    vl(6, start: 3),
     c(x: 5, y: 3, rowspan: 5, field(size: 11pt, {
       or-empty(meta.title)
       if meta.subtitle != none {
@@ -52,40 +76,76 @@
         meta.subtitle
       }
     })),
+    // Графы 4, 7, 8 — литера, лист, листов.
+    vl(7, start: 4, end: 5, w: thin),
+    vl(8, start: 4, end: 5, w: thin),
+    vl(9, start: 3, end: 5),
+    vl(10, start: 3, end: 5),
+    hl(4, start: 6),
+    hl(5, start: 6, w: thick),
     c(x: 6, y: 3, colspan: 3, field(size: 7pt)[Лит.]),
     c(x: 9, y: 3, field(size: 7pt)[Лист]),
-    c(x: 10, y: 3, field(size: 7pt)[Листов]),
+    c(x: 10, y: 3, colspan: 2, field(size: 7pt)[Листов]),
     c(x: 6, y: 4, field(or-empty(meta.litera))),
     c(x: 9, y: 4, field(str(sheet))),
-    c(x: 10, y: 4, field(str(sheets))),
+    c(x: 10, y: 4, colspan: 2, field(str(sheets))),
     // Графа 9 — организация.
-    c(x: 6, y: 5, colspan: 5, rowspan: 3, field(size: 10pt, or-empty(meta.organization))),
+    c(x: 6, y: 5, colspan: 6, rowspan: 3, field(size: 10pt, or-empty(meta.organization))),
   )
 }
 
-// Основная надпись по форме 2а — последующие листы, 185 × 15 мм.
+// Форма 2а — последующие листы, 185 × 15 мм.
 #let form2a(meta, sheet) = {
   let c = grid.cell
   grid(
-    columns: (7mm, 10mm, 23mm, 15mm, 10mm, 110mm, 10mm),
+    columns: (7mm, 10mm, 23mm, 15mm, 10mm, 100mm, 10mm, 10mm),
     rows: (5mm,) * 3,
-    stroke: thin,
+    stroke: none,
     align: center + horizon,
     inset: 0.5mm,
-    c(x: 5, y: 0, rowspan: 3, field(size: 14pt, or-empty(meta.designation))),
-    c(x: 6, y: 0, rowspan: 3, inset: 0mm, grid(
-      columns: 10mm,
-      rows: (7mm, 8mm),
-      align: center + horizon,
-      stroke: (x, y) => if y == 0 { (bottom: thin) },
-      field(size: 7pt)[Лист],
-      field(str(sheet)),
-    )),
+    ..range(1, 8).map(x => vl(x)),
+    hl(1, end: 5), hl(2, end: 5),
+    hl(1, start: 6),
     ..change-headers.enumerate().map(((i, t)) => c(x: i, y: 2, field(size: 7pt, t))),
+    c(x: 5, y: 0, rowspan: 3, field(size: 14pt, or-empty(meta.designation))),
+    c(x: 6, y: 0, field(size: 6pt)[Вер.]),
+    c(x: 6, y: 1, rowspan: 2, field(or-empty(meta.version))),
+    c(x: 7, y: 0, field(size: 7pt)[Лист]),
+    c(x: 7, y: 1, rowspan: 2, field(str(sheet))),
   )
 }
 
-// Рамка и основная надпись на листах начиная с `first`.
+// Дополнительная графа на поле подшивки: подпись повёрнута, читается снизу вверх.
+#let side-graphs(items) = grid(
+  columns: (5mm, 7mm),
+  rows: items.map(((_, h)) => h),
+  stroke: thick,
+  align: center + horizon,
+  ..items.map(((label, _)) => (rotate(-90deg, reflow: true, field(size: 6.5pt, label)), [])).flatten(),
+)
+
+// Графы 19–23 (каждый лист) и 24–25 (первый лист) на поле подшивки.
+#let margin-graphs(p, first-sheet) = {
+  let f = p.frame
+  let x = f.left - 12mm
+  // Графы 19–23 прижаты к нижней линии рамки: 145 мм.
+  place(top + left, dx: x, dy: p.page.height - f.bottom - 145mm, side-graphs((
+    ([Подп. и дата], 35mm),
+    ([Инв. № дубл.], 25mm),
+    ([Взам. инв. №], 25mm),
+    ([Подп. и дата], 35mm),
+    ([Инв. № подл.], 25mm),
+  )))
+  // Графы 25 и 24 прижаты к верхней линии рамки: 120 мм.
+  if first-sheet {
+    place(top + left, dx: x, dy: f.top, side-graphs((
+      ([Перв. примен.], 60mm),
+      ([Справ. №], 60mm),
+    )))
+  }
+}
+
+// Рамка, основная надпись и дополнительные графы на листах начиная с `first`.
 #let frame-layer(p, meta, first) = context {
   let pg = here().page()
   if pg >= first {
@@ -102,6 +162,12 @@
       form2a(meta, sheet)
     }
     place(bottom + right, dx: -f.right, dy: -f.bottom, box(stroke: thick, stamp))
+    margin-graphs(p, pg == first)
+    // Графы 31 и 32 — под рамкой.
+    place(bottom + right, dx: -f.right, dy: -0.8mm, box(width: 185mm, {
+      set text(size: 7pt)
+      grid(columns: (135mm, 50mm), align(right)[Копировал#h(10mm)], align(center)[Формат А4])
+    }))
   }
 }
 
@@ -249,23 +315,26 @@
   outline(title: none, indent: auto)
 }
 
-// Лист регистрации изменений (п. 5.1.8) по форме ГОСТ 2.503.
-// Ширины граф — по форме стандарта (не сверены с текстом ГОСТ 2.503).
-#let change-log(new-page: false, rows: 25, title) = {
-  unnumbered(new-page: new-page, title)
+// Лист регистрации изменений (п. 5.1.8) по форме 3 ГОСТ Р 2.503-2023.
+// Размеры граф в стандарте не заданы (примечание 2 к форме) — пропорции с рисунка.
+#let change-log(new-page: false, rows: 24, title) = {
+  if new-page { pagebreak(weak: true) }
+  // Заголовок формы — внутри таблицы; невидимый заголовок нужен содержанию и закладкам.
+  place(hide(heading(level: 1, title)))
   set par(first-line-indent: 0mm, justify: false)
   let head(body) = align(center + horizon, text(size: 8pt, hyphenate: true, body))
   table(
-    columns: (10fr, 20fr, 20fr, 20fr, 20fr, 20fr, 25fr, 25fr, 15fr, 10fr),
-    rows: (auto, auto) + (8mm,) * rows,
+    columns: (52fr, 73fr, 72fr, 61fr, 81fr, 92fr, 89fr, 145fr, 83fr, 53fr),
+    rows: (8mm, auto, auto) + (8mm,) * rows,
     stroke: thin,
     table.header(
+      table.cell(colspan: 10, head(text(size: 10pt, title))),
       table.cell(rowspan: 2, head[Изм.]),
       table.cell(colspan: 4, head[Номера листов (страниц)]),
-      table.cell(rowspan: 2, head[Всего листов (страниц) в докум.]),
-      table.cell(rowspan: 2, head[№ докум.]),
-      table.cell(rowspan: 2, head[Входящий № сопроводительного докум. и дата]),
-      table.cell(rowspan: 2, head[Подп.]),
+      table.cell(rowspan: 2, head[Всего листов (страниц) в документе]),
+      table.cell(rowspan: 2, head[Номер документа]),
+      table.cell(rowspan: 2, head[Входящий номер сопроводительного документа и дата]),
+      table.cell(rowspan: 2, head[Подпись]),
       table.cell(rowspan: 2, head[Дата]),
       head[изменённых],
       head[заменённых],

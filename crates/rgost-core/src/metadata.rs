@@ -47,6 +47,8 @@ pub struct DocumentMeta {
     pub organization: Option<String>,
     /// Литера.
     pub litera: Option<String>,
+    /// Версия документа (графа 35 основной надписи).
+    pub version: Option<String>,
 }
 
 /// Переопределения оформления.
