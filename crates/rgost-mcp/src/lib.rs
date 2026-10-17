@@ -78,6 +78,8 @@ pub struct BuildParams {
     pub force: bool,
     /// PDF/A для архивного хранения: 2b, 2u или 3b.
     pub pdf_a: Option<String>,
+    /// Движок вёрстки: typst (по умолчанию) или native (учебный).
+    pub engine: Option<String>,
 }
 
 /// Параметры инструмента `render_page`.
@@ -89,6 +91,8 @@ pub struct RenderPageParams {
     pub page: usize,
     /// Разрешение, пикселей на дюйм (по умолчанию 100; 150 — для мелких деталей штампа).
     pub ppi: Option<f32>,
+    /// Движок вёрстки: typst (по умолчанию) или native (учебный).
+    pub engine: Option<String>,
 }
 
 /// MCP-сервер rgost.
@@ -189,6 +193,7 @@ impl RgostServer {
         let options = rgost::BuildOptions {
             force: p.force,
             pdf_a,
+            engine: engine(p.engine.as_deref())?,
         };
         Ok(respond(
             rgost::build(Path::new(&p.input), output.as_deref(), options),
@@ -233,8 +238,9 @@ impl RgostServer {
         Parameters(p): Parameters<RenderPageParams>,
     ) -> Result<CallToolResult, ErrorData> {
         let page = p.page;
+        let engine = engine(p.engine.as_deref())?;
         Ok(respond(
-            rgost::render_page(Path::new(&p.input), page, p.ppi.unwrap_or(100.0)),
+            rgost::render_page(Path::new(&p.input), page, p.ppi.unwrap_or(100.0), engine),
             |(png, pages)| {
                 let data = base64::engine::general_purpose::STANDARD.encode(png);
                 vec![
@@ -252,6 +258,19 @@ impl ServerHandler for RgostServer {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("rgost", env!("CARGO_PKG_VERSION")))
             .with_instructions(INSTRUCTIONS)
+    }
+}
+
+/// Движок из параметра; неизвестное имя — ошибка параметров.
+fn engine(name: Option<&str>) -> Result<rgost::Engine, ErrorData> {
+    match name {
+        None => Ok(rgost::Engine::default()),
+        Some(n) => rgost::Engine::parse(n).ok_or_else(|| {
+            ErrorData::invalid_params(
+                format!("неизвестный движок «{n}»: ожидается typst или native"),
+                None,
+            )
+        }),
     }
 }
 

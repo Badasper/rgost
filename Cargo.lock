@@ -2304,6 +2304,7 @@ name = "rgost"
 version = "0.1.0"
 dependencies = [
  "rgost-core",
+ "rgost-layout",
  "rgost-lint",
  "rgost-parse",
  "rgost-render",
@@ -2332,6 +2333,25 @@ dependencies = [
  "serde",
  "thiserror",
  "toml",
+]
+
+[[package]]
+name = "rgost-fonts"
+version = "0.1.0"
+
+[[package]]
+name = "rgost-layout"
+version = "0.1.0"
+dependencies = [
+ "hypher",
+ "pdf-writer",
+ "rgost-core",
+ "rgost-fonts",
+ "rgost-parse",
+ "rustybuzz",
+ "subsetter",
+ "thiserror",
+ "tiny-skia",
 ]
 
 [[package]]
@@ -2370,6 +2390,7 @@ version = "0.1.0"
 dependencies = [
  "insta",
  "rgost-core",
+ "rgost-fonts",
  "rgost-parse",
  "thiserror",
  "tiny-skia",

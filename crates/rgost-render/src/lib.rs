@@ -13,6 +13,7 @@ use rgost_core::Profile;
 use rgost_core::diag::Diagnostic;
 use rgost_core::ir::Document;
 use rgost_core::metadata::PdfA;
+pub use rgost_core::output::{Paged, RenderError, Renderer};
 use typst::WorldExt;
 use typst::diag::SourceDiagnostic;
 use typst::foundations::{Datetime, Smart};
@@ -21,47 +22,22 @@ use typst_layout::PagedDocument;
 
 use world::GostWorld;
 
-/// Ошибка вывода.
-#[derive(Debug, thiserror::Error)]
-pub enum RenderError {
-    /// Typst не смог собрать документ. Обычно это ошибка в rgost, а не в документе.
-    #[error("Typst не собрал документ:\n{0}")]
-    Typst(String),
-    /// Запрошена страница, которой нет.
-    #[error("в документе {count} стр., страницы {page} нет")]
-    PageOutOfRange {
-        /// Запрошенная страница (с 1).
-        page: usize,
-        /// Всего страниц.
-        count: usize,
-    },
-    /// Не удалось закодировать PNG.
-    #[error("не удалось закодировать PNG: {0}")]
-    Png(String),
-}
+const ENGINE: &str = "Typst";
 
-/// Способ вывода документа (PRD, 8.1): сейчас — Typst, позже — свой движок.
-pub trait Renderer {
-    /// Свёрстанный документ.
-    type Output;
-
-    /// Вёрстка документа; `root` — каталог исходника.
-    fn render(
-        &self,
-        doc: &Document<'_>,
-        profile: &Profile,
-        root: &Path,
-    ) -> Result<Self::Output, RenderError>;
+fn engine_error(message: impl Into<String>) -> RenderError {
+    RenderError::Engine {
+        engine: ENGINE,
+        message: message.into(),
+    }
 }
 
 /// Вывод через Typst.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct TypstRenderer;
 
-impl Renderer for TypstRenderer {
-    type Output = Rendered;
-
-    fn render(
+impl TypstRenderer {
+    /// Вёрстка с конкретным типом результата (для тестов и отладки).
+    pub fn render_typst(
         &self,
         doc: &Document<'_>,
         profile: &Profile,
@@ -76,7 +52,6 @@ impl Renderer for TypstRenderer {
             .clone()
             .or_else(|| d.title.clone())
             .unwrap_or_else(|| "rgost".to_owned());
-        let pdf_a = doc.meta.output.pdf_a;
         let year = today.year().unwrap_or(1970);
         let generated = codegen::generate(doc, profile, root, year);
         let world = GostWorld::new(generated.markup.clone(), root.to_owned(), today);
@@ -95,11 +70,10 @@ impl Renderer for TypstRenderer {
                 document,
                 markup: generated.markup,
                 diagnostics,
-                pdf_a,
                 ident,
                 date: today,
             }),
-            Err(errors) => Err(RenderError::Typst(
+            Err(errors) => Err(engine_error(
                 errors
                     .iter()
                     .map(|e| describe(&world, e))
@@ -110,28 +84,34 @@ impl Renderer for TypstRenderer {
     }
 }
 
-/// Свёрстанный документ.
+impl Renderer for TypstRenderer {
+    fn render(
+        &self,
+        doc: &Document<'_>,
+        profile: &Profile,
+        root: &Path,
+    ) -> Result<Box<dyn Paged>, RenderError> {
+        Ok(Box::new(self.render_typst(doc, profile, root)?))
+    }
+}
+
+/// Документ, свёрстанный Typst.
 pub struct Rendered {
     document: PagedDocument,
     /// Сгенерированная разметка Typst — для отладки.
     pub markup: String,
-    /// Предупреждения вывода.
-    pub diagnostics: Vec<Diagnostic>,
-    /// Уровень PDF/A; по умолчанию — из метаданных документа.
-    pub pdf_a: Option<PdfA>,
+    diagnostics: Vec<Diagnostic>,
     ident: String,
     date: Datetime,
 }
 
-impl Rendered {
-    /// Число страниц.
-    pub fn page_count(&self) -> usize {
+impl Paged for Rendered {
+    fn page_count(&self) -> usize {
         self.document.pages().len()
     }
 
-    /// PDF.
-    pub fn pdf(&self) -> Result<Vec<u8>, RenderError> {
-        let standards = match self.pdf_a {
+    fn pdf(&self, pdf_a: Option<PdfA>) -> Result<Vec<u8>, RenderError> {
+        let standards = match pdf_a {
             None => typst_pdf::PdfStandards::default(),
             Some(level) => {
                 let standard = match level {
@@ -140,7 +120,7 @@ impl Rendered {
                     PdfA::A3b => typst_pdf::PdfStandard::A_3b,
                 };
                 typst_pdf::PdfStandards::new(&[standard])
-                    .map_err(|e| RenderError::Typst(e.message().to_string()))?
+                    .map_err(|e| engine_error(e.message().to_string()))?
             }
         };
         let timestamp = Datetime::from_ymd_hms(
@@ -160,7 +140,7 @@ impl Rendered {
             ..Default::default()
         };
         typst_pdf::pdf(&self.document, &options).map_err(|errors| {
-            RenderError::Typst(
+            engine_error(
                 errors
                     .iter()
                     .map(|e| e.message.to_string())
@@ -170,13 +150,8 @@ impl Rendered {
         })
     }
 
-    /// Страница `page` (с 1) в PNG; `ppi` — пикселей на дюйм.
-    pub fn page_png(&self, page: usize, ppi: f32) -> Result<Vec<u8>, RenderError> {
-        let count = self.page_count();
-        let index = page
-            .checked_sub(1)
-            .filter(|&i| i < count)
-            .ok_or(RenderError::PageOutOfRange { page, count })?;
+    fn page_png(&self, page: usize, ppi: f32) -> Result<Vec<u8>, RenderError> {
+        let index = rgost_core::output::page_index(page, self.page_count())?;
         let options = typst_render::RenderOptions {
             pixel_per_pt: (f64::from(ppi) / 72.0).into(),
             ..Default::default()
@@ -185,6 +160,10 @@ impl Rendered {
         pixmap
             .encode_png()
             .map_err(|e| RenderError::Png(e.to_string()))
+    }
+
+    fn diagnostics(&self) -> &[Diagnostic] {
+        &self.diagnostics
     }
 }
 

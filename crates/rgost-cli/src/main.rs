@@ -51,6 +51,9 @@ enum Command {
         /// Сохранить в PDF/A (2b, 2u, 3b) для архивного хранения
         #[arg(long, value_parser = parse_pdf_a)]
         pdf_a: Option<rgost::PdfA>,
+        /// Движок вёрстки: typst (по умолчанию) или native (учебный)
+        #[arg(long, value_parser = parse_engine, default_value = "typst")]
+        engine: rgost::Engine,
     },
     /// Пересобирать PDF при изменении файлов
     Watch {
@@ -73,6 +76,9 @@ enum Command {
         /// Куда записать PNG
         #[arg(short, long)]
         output: PathBuf,
+        /// Движок вёрстки: typst (по умолчанию) или native (учебный)
+        #[arg(long, value_parser = parse_engine, default_value = "typst")]
+        engine: rgost::Engine,
     },
     /// Вывести сгенерированную разметку Typst (для отладки шаблона)
     Typst {
@@ -184,6 +190,11 @@ fn print_human(report: &rgost::CheckReport) {
     eprintln!("{}", report.summary());
 }
 
+fn parse_engine(s: &str) -> std::result::Result<rgost::Engine, String> {
+    rgost::Engine::parse(s)
+        .ok_or_else(|| format!("неизвестный движок «{s}»: ожидается typst или native"))
+}
+
 fn parse_pdf_a(s: &str) -> std::result::Result<rgost::PdfA, String> {
     rgost::PdfA::parse(s)
         .ok_or_else(|| format!("неизвестный уровень PDF/A «{s}»: ожидается 2b, 2u или 3b"))
@@ -209,8 +220,13 @@ fn run(command: Command) -> Result<()> {
             output,
             force,
             pdf_a,
+            engine,
         } => {
-            let options = rgost::BuildOptions { force, pdf_a };
+            let options = rgost::BuildOptions {
+                force,
+                pdf_a,
+                engine,
+            };
             let report = rgost::build(&input, output.as_deref(), options).into_diagnostic()?;
             eprint!("{}", report.diagnostics);
             let archival = report
@@ -229,8 +245,9 @@ fn run(command: Command) -> Result<()> {
             page,
             ppi,
             output,
+            engine,
         } => {
-            let (png, pages) = rgost::render_page(&input, page, ppi).into_diagnostic()?;
+            let (png, pages) = rgost::render_page(&input, page, ppi, engine).into_diagnostic()?;
             std::fs::write(&output, png).into_diagnostic()?;
             eprintln!("страница {page} из {pages}: {}", output.display());
             Ok(())

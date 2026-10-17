@@ -27,14 +27,14 @@ fn demo_renders_to_pdf_and_png() {
             .unwrap()
     });
     assert!(
-        rendered.diagnostics.is_empty(),
+        rendered.diagnostics().is_empty(),
         "{:?}",
-        rendered.diagnostics
+        rendered.diagnostics()
     );
     // титульный, содержание, 2 раздела, приложение, лист регистрации
     assert_eq!(rendered.page_count(), 6);
 
-    let pdf = rendered.pdf().unwrap();
+    let pdf = rendered.pdf(None).unwrap();
     assert!(pdf.starts_with(b"%PDF-"));
 
     let png = rendered.page_png(2, 50.0).unwrap();
@@ -51,9 +51,9 @@ fn hard_formulas_and_frameless_mode_compile() {
             .unwrap_or_else(|e| panic!("{e}"))
     });
     assert!(
-        rendered.diagnostics.is_empty(),
+        rendered.diagnostics().is_empty(),
         "{:?}",
-        rendered.diagnostics
+        rendered.diagnostics()
     );
     assert_eq!(rendered.page_count(), 1);
 }
@@ -67,8 +67,8 @@ fn missing_image_is_a_warning_not_a_failure() {
     let rendered = TypstRenderer
         .render(&parsed.document, &Profile::default(), &dir)
         .unwrap();
-    assert_eq!(rendered.diagnostics.len(), 1);
-    assert_eq!(rendered.diagnostics[0].code, "render::missing-image");
+    assert_eq!(rendered.diagnostics().len(), 1);
+    assert_eq!(rendered.diagnostics()[0].code, "render::missing-image");
 }
 
 /// Снимок сгенерированной разметки демо-документа: любое изменение генератора
@@ -94,9 +94,9 @@ fn footnotes_and_long_table_paginate() {
             .unwrap_or_else(|e| panic!("{e}"))
     });
     assert!(
-        rendered.diagnostics.is_empty(),
+        rendered.diagnostics().is_empty(),
         "{:?}",
-        rendered.diagnostics
+        rendered.diagnostics()
     );
     assert_eq!(rendered.page_count(), 3);
 }

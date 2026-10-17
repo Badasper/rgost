@@ -12,6 +12,8 @@ license = "MIT OR Apache-2.0"
 rgost = { path = "crates/rgost" }
 rgost-mcp = { path = "crates/rgost-mcp" }
 rgost-core = { path = "crates/rgost-core" }
+rgost-fonts = { path = "crates/rgost-fonts" }
+rgost-layout = { path = "crates/rgost-layout" }
 rgost-parse = { path = "crates/rgost-parse" }
 rgost-lint = { path = "crates/rgost-lint" }
 rgost-render = { path = "crates/rgost-render" }

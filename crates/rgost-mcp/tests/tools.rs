@@ -239,3 +239,21 @@ async fn build_pdf_a_and_rejects_unknown_level() {
         "неверный уровень — ошибка параметров"
     );
 }
+
+#[tokio::test]
+async fn native_engine_renders_page() {
+    let client = connect().await;
+    let demo = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/demo/document.md"
+    );
+    let page = call(
+        &client,
+        "render_page",
+        json!({ "input": demo, "page": 3, "ppi": 40, "engine": "native" }),
+    )
+    .await;
+    assert_ne!(page.is_error, Some(true), "{}", text(&page));
+    assert_eq!(text(&page), "страница 3 из 6");
+    assert!(page.content[1].as_image().is_some());
+}

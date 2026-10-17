@@ -1,0 +1,23 @@
+[package]
+name = "rgost-layout"
+description = "rgost: собственный движок вёрстки (учебный, PRD 8.1 вариант B)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+rgost-core.workspace = true
+rgost-fonts.workspace = true
+hypher = { version = "0.1.8", default-features = false, features = ["russian", "alloc"] }
+pdf-writer = "0.15"
+rustybuzz = "0.20"
+subsetter = "0.2.6"
+thiserror.workspace = true
+tiny-skia = "0.12"
+
+[dev-dependencies]
+rgost-parse.workspace = true
+
+[lints]
+workspace = true

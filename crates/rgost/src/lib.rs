@@ -12,11 +12,48 @@ pub use init::{DOCUMENT_FILE, DocKind, init, skeleton};
 
 pub use rgost_core::diag::{Allow, Diagnostic, LineIndex, Severity};
 pub use rgost_core::metadata::PdfA;
+pub use rgost_core::output::RenderError;
 pub use rgost_core::{Mm, Profile, ProfileError, Pt};
-pub use rgost_render::RenderError;
 
 use rgost_core::ir::Document;
-use rgost_render::{Renderer, TypstRenderer};
+use rgost_core::output::{Paged, Renderer};
+use rgost_layout::NativeRenderer;
+use rgost_render::TypstRenderer;
+
+/// Движок вёрстки.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Engine {
+    /// Typst — полный, по умолчанию.
+    #[default]
+    Typst,
+    /// Собственный, учебный (docs/native-engine.md).
+    Native,
+}
+
+impl Engine {
+    /// Разбирает `typst` или `native`.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_lowercase().as_str() {
+            "typst" => Some(Self::Typst),
+            "native" => Some(Self::Native),
+            _ => None,
+        }
+    }
+
+    fn renderer(self) -> &'static dyn Renderer {
+        match self {
+            Self::Typst => &TypstRenderer,
+            Self::Native => &NativeRenderer,
+        }
+    }
+}
+
+/// Верстает документ выбранным движком.
+fn render(engine: Engine, doc: &Document<'_>, input: &Path) -> Result<Box<dyn Paged>> {
+    Ok(engine
+        .renderer()
+        .render(doc, &Profile::default(), base_dir(input))?)
+}
 
 /// Ошибка операции rgost.
 #[derive(Debug, thiserror::Error)]
@@ -165,11 +202,17 @@ pub struct BuildOptions {
     pub force: bool,
     /// PDF/A; переопределяет `[output] pdf_a` из метаданных.
     pub pdf_a: Option<PdfA>,
+    /// Движок вёрстки.
+    pub engine: Engine,
 }
 
 /// Собирает PDF. При ошибках в документе не собирает, если не задан `force`.
 pub fn build(input: &Path, output: Option<&Path>, options: BuildOptions) -> Result<BuildReport> {
-    let BuildOptions { force, pdf_a } = options;
+    let BuildOptions {
+        force,
+        pdf_a,
+        engine,
+    } = options;
     with_document(input, |src, doc, mut diags| {
         let has_errors = diags.iter().any(|d| d.severity == Severity::Error);
         if has_errors && !force {
@@ -177,12 +220,10 @@ pub fn build(input: &Path, output: Option<&Path>, options: BuildOptions) -> Resu
                 report: format_diagnostics(input, src, &diags),
             });
         }
-        let mut rendered = TypstRenderer.render(&doc, &Profile::default(), base_dir(input))?;
-        if pdf_a.is_some() {
-            rendered.pdf_a = pdf_a;
-        }
-        diags.extend(rendered.diagnostics.iter().cloned());
-        let pdf = rendered.pdf()?;
+        let rendered = render(engine, &doc, input)?;
+        let pdf_a = pdf_a.or(doc.meta.output.pdf_a);
+        diags.extend(rendered.diagnostics().iter().cloned());
+        let pdf = rendered.pdf(pdf_a)?;
         let path = output
             .map(Path::to_owned)
             .unwrap_or_else(|| input.with_extension("pdf"));
@@ -194,7 +235,7 @@ pub fn build(input: &Path, output: Option<&Path>, options: BuildOptions) -> Resu
             pdf: path,
             pages: rendered.page_count(),
             diagnostics: format_diagnostics(input, src, &diags),
-            pdf_a: rendered.pdf_a,
+            pdf_a,
         })
     })
 }
@@ -242,9 +283,14 @@ fn read(path: &Path) -> Result<String> {
 
 /// Страница документа (с 1) в PNG — для визуальной проверки вёрстки агентом.
 /// Возвращает изображение и общее число страниц. Ошибки в документе не мешают.
-pub fn render_page(input: &Path, page: usize, ppi: f32) -> Result<(Vec<u8>, usize)> {
+pub fn render_page(
+    input: &Path,
+    page: usize,
+    ppi: f32,
+    engine: Engine,
+) -> Result<(Vec<u8>, usize)> {
     with_document(input, |_, doc, _| {
-        let rendered = TypstRenderer.render(&doc, &Profile::default(), base_dir(input))?;
+        let rendered = render(engine, &doc, input)?;
         Ok((rendered.page_png(page, ppi)?, rendered.page_count()))
     })
 }

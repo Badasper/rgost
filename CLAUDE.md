@@ -11,14 +11,19 @@ Rust, поэтому код пишем идиоматично и без срез
 | `rgost-core` | Единицы (`Mm`, `Pt`), профиль оформления, IR документа |
 | `rgost-parse` | Markdown + Pandoc-расширения → AST (M1) |
 | `rgost-lint` | Правила `check` (M3) |
-| `rgost-render` | `trait Renderer`, бэкенд Typst (M2) |
+| `rgost-fonts` | Вшитые шрифты PT Astra Serif (OFL) |
+| `rgost-render` | Бэкенд Typst (движок по умолчанию) |
+| `rgost-layout` | Свой учебный движок вёрстки, `--engine native` (docs/native-engine.md) |
 | `rgost` | Фасад: операции, общие для CLI и MCP |
 | `rgost-mcp` | MCP-сервер поверх фасада |
 | `rgost-cli` | Бинарник `rgost` |
 
+Общий интерфейс движков — трейты `Renderer`/`Paged` в `crates/rgost-core/src/output.rs`.
+Изменение в своём движке сверяем с Typst: `render_page` той же страницы с `engine: "native"` и без.
+
 Вёрстка: шаблон `crates/rgost-render/typst/gost.typ` (вшит через `include_str!`), генератор
 разметки — `crates/rgost-render/src/codegen.rs`, перевод формул LaTeX → Typst —
-`crates/rgost-render/src/math.rs`. Шрифт PT Astra Serif (OFL) — `crates/rgost-render/fonts/`.
+`crates/rgost-render/src/math.rs`. Шрифт PT Astra Serif (OFL) — `crates/rgost-fonts/fonts/`.
 Снимок разметки демо-документа — `crates/rgost-render/tests/snapshots/`.
 
 Числовые параметры стандарта живут только в `crates/rgost-core/profiles/gost-r-2.105-2019.toml`
