@@ -18,7 +18,7 @@ use serde::Deserialize;
 const INSTRUCTIONS: &str = "\
 Инструменты rgost — утилиты оформления текстовых документов по ГОСТ Р 2.105-2019. \
 Используй их, чтобы проверять результат изменений в коде rgost: build → render_page \
-для визуальной проверки страниц, check — для диагностик, dump_ir — для отладки разбора. \
+(по исходнику .md) для визуальной проверки страниц, typst_markup — если вёрстка неверна, check — для диагностик, dump_ir — для отладки разбора. \
 Относительные пути считаются от корня репозитория. \
 Сервер запускается через `cargo run`, поэтому после правок кода его нужно переподключить.";
 
@@ -43,15 +43,20 @@ pub struct BuildParams {
     pub input: String,
     /// Куда записать PDF. По умолчанию — рядом с исходником.
     pub output: Option<String>,
+    /// Собрать, даже если в документе есть ошибки.
+    #[serde(default)]
+    pub force: bool,
 }
 
 /// Параметры инструмента `render_page`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct RenderPageParams {
-    /// Путь к PDF.
-    pub pdf: String,
+    /// Путь к исходнику документа (.md).
+    pub input: String,
     /// Номер страницы, начиная с 1.
     pub page: usize,
+    /// Разрешение, пикселей на дюйм (по умолчанию 100; 150 — для мелких деталей штампа).
+    pub ppi: Option<f32>,
 }
 
 /// MCP-сервер rgost.
@@ -100,7 +105,7 @@ impl RgostServer {
         }))
     }
 
-    /// Собирает PDF из исходника и возвращает путь к файлу.
+    /// Собирает PDF из исходника: путь к файлу, число страниц и предупреждения.
     #[tool(name = "build")]
     async fn build(
         &self,
@@ -108,8 +113,27 @@ impl RgostServer {
     ) -> Result<CallToolResult, ErrorData> {
         let output = p.output.map(PathBuf::from);
         Ok(respond(
-            rgost::build(Path::new(&p.input), output.as_deref()),
-            |pdf| vec![ContentBlock::text(pdf.display().to_string())],
+            rgost::build(Path::new(&p.input), output.as_deref(), p.force),
+            |report| {
+                vec![ContentBlock::text(format!(
+                    "PDF: {}\nстраниц: {}\n{}",
+                    report.pdf.display(),
+                    report.pages,
+                    report.diagnostics
+                ))]
+            },
+        ))
+    }
+
+    /// Сгенерированная разметка Typst — чтобы отлаживать шаблон и генератор.
+    #[tool(name = "typst_markup")]
+    async fn typst_markup(
+        &self,
+        Parameters(p): Parameters<InputParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        Ok(respond(
+            rgost::typst_markup(Path::new(&p.input)),
+            |markup| vec![ContentBlock::text(markup)],
         ))
     }
 
@@ -124,17 +148,21 @@ impl RgostServer {
         }))
     }
 
-    /// Страница PDF как PNG-изображение — чтобы увидеть вёрстку глазами.
+    /// Страница документа как PNG — чтобы увидеть вёрстку глазами.
     #[tool(name = "render_page")]
     async fn render_page(
         &self,
         Parameters(p): Parameters<RenderPageParams>,
     ) -> Result<CallToolResult, ErrorData> {
+        let page = p.page;
         Ok(respond(
-            rgost::render_page(Path::new(&p.pdf), p.page),
-            |png| {
+            rgost::render_page(Path::new(&p.input), page, p.ppi.unwrap_or(100.0)),
+            |(png, pages)| {
                 let data = base64::engine::general_purpose::STANDARD.encode(png);
-                vec![ContentBlock::image(data, "image/png")]
+                vec![
+                    ContentBlock::text(format!("страница {page} из {pages}")),
+                    ContentBlock::image(data, "image/png"),
+                ]
             },
         ))
     }

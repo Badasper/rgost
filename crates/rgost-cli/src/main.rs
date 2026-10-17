@@ -51,6 +51,25 @@ enum Command {
         /// Исходник документа
         input: PathBuf,
     },
+    /// Сохранить страницу документа в PNG
+    RenderPage {
+        /// Исходник документа
+        input: PathBuf,
+        /// Номер страницы, с 1
+        #[arg(long, default_value_t = 1)]
+        page: usize,
+        /// Разрешение, пикселей на дюйм
+        #[arg(long, default_value_t = 100.0)]
+        ppi: f32,
+        /// Куда записать PNG
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Вывести сгенерированную разметку Typst (для отладки шаблона)
+    Typst {
+        /// Исходник документа
+        input: PathBuf,
+    },
     /// Вывести промежуточное представление документа
     DumpIr {
         /// Исходник документа
@@ -102,10 +121,26 @@ fn main() -> Result<()> {
         Command::Build {
             input,
             output,
-            force: _,
+            force,
         } => {
-            let pdf = rgost::build(&input, output.as_deref()).into_diagnostic()?;
-            eprintln!("готово: {}", pdf.display());
+            let report = rgost::build(&input, output.as_deref(), force).into_diagnostic()?;
+            eprint!("{}", report.diagnostics);
+            eprintln!("готово: {} ({} стр.)", report.pdf.display(), report.pages);
+            Ok(())
+        }
+        Command::RenderPage {
+            input,
+            page,
+            ppi,
+            output,
+        } => {
+            let (png, pages) = rgost::render_page(&input, page, ppi).into_diagnostic()?;
+            std::fs::write(&output, png).into_diagnostic()?;
+            eprintln!("страница {page} из {pages}: {}", output.display());
+            Ok(())
+        }
+        Command::Typst { input } => {
+            print!("{}", rgost::typst_markup(&input).into_diagnostic()?);
             Ok(())
         }
         Command::Watch { .. } => Err(miette::miette!(

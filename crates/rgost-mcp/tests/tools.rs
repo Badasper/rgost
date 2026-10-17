@@ -46,7 +46,14 @@ async fn lists_all_tools() {
     names.sort();
     assert_eq!(
         names,
-        ["build", "check", "dump_ir", "profile", "render_page"]
+        [
+            "build",
+            "check",
+            "dump_ir",
+            "profile",
+            "render_page",
+            "typst_markup"
+        ]
     );
 }
 
@@ -96,4 +103,42 @@ async fn dump_ir_numbers_demo_document() {
         !ir.contains("диагностики:"),
         "демо-документ без замечаний:\n{ir}"
     );
+}
+
+#[tokio::test]
+async fn build_and_render_page_demo() {
+    let client = connect().await;
+    let demo = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/demo/document.md"
+    );
+    let out = std::env::temp_dir().join(format!("rgost-mcp-test-{}.pdf", std::process::id()));
+
+    let built = call(
+        &client,
+        "build",
+        json!({ "input": demo, "output": out.to_str().unwrap() }),
+    )
+    .await;
+    assert_ne!(built.is_error, Some(true), "{}", text(&built));
+    assert!(text(&built).contains("страниц: 6"), "{}", text(&built));
+    assert!(std::fs::read(&out).unwrap().starts_with(b"%PDF-"));
+    let _ = std::fs::remove_file(&out);
+
+    let page = call(
+        &client,
+        "render_page",
+        json!({ "input": demo, "page": 2, "ppi": 40 }),
+    )
+    .await;
+    assert_ne!(page.is_error, Some(true), "{}", text(&page));
+    assert_eq!(text(&page), "страница 2 из 6");
+    assert!(
+        page.content[1].as_image().is_some(),
+        "второй блок — изображение"
+    );
+
+    let missing = call(&client, "render_page", json!({ "input": demo, "page": 99 })).await;
+    assert_eq!(missing.is_error, Some(true));
+    assert_eq!(text(&missing), "в документе 6 стр., страницы 99 нет");
 }

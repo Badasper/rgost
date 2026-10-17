@@ -1,12 +1,24 @@
 [package]
 name = "rgost-render"
-description = "rgost: Бэкенды вывода (`trait Renderer`): Typst → PDF"
+description = "rgost: вывод документа в PDF через Typst"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+rgost-core.workspace = true
+thiserror.workspace = true
+typst.workspace = true
+typst-assets.workspace = true
+typst-layout = "0.15.1"
+tiny-skia = "0.12"
+typst-pdf.workspace = true
+typst-render.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+rgost-parse.workspace = true
 
 [lints]
 workspace = true

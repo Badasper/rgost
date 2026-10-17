@@ -8,6 +8,10 @@ use std::path::{Path, PathBuf};
 
 pub use rgost_core::diag::{Diagnostic, LineIndex, Severity};
 pub use rgost_core::{Mm, Profile, ProfileError, Pt};
+pub use rgost_render::RenderError;
+
+use rgost_core::ir::Document;
+use rgost_render::{Renderer, TypstRenderer};
 
 /// Ошибка операции rgost.
 #[derive(Debug, thiserror::Error)]
@@ -29,6 +33,24 @@ pub enum Error {
         #[source]
         source: std::io::Error,
     },
+    /// Не удалось записать файл.
+    #[error("не удалось записать {path}")]
+    Write {
+        /// Путь к файлу.
+        path: PathBuf,
+        /// Исходная ошибка.
+        #[source]
+        source: std::io::Error,
+    },
+    /// В документе есть ошибки; сборка остановлена (FR-12).
+    #[error("в документе есть ошибки, PDF не собран (--force — собрать всё равно):\n{report}")]
+    HasErrors {
+        /// Диагностики в виде `путь:строка:колонка: …`.
+        report: String,
+    },
+    /// Ошибка вёрстки.
+    #[error(transparent)]
+    Render(#[from] RenderError),
     /// Файл профиля не разобрался.
     #[error("ошибка в профиле {path}")]
     Profile {
@@ -55,21 +77,87 @@ pub fn load_profile(path: Option<&Path>) -> Result<Profile> {
     })
 }
 
+/// Читает, разбирает и нумерует документ, затем передаёт его в `f`.
+///
+/// Документ заимствует текст исходника, поэтому живёт только внутри `f`.
+fn with_document<T>(
+    input: &Path,
+    f: impl FnOnce(&str, Document<'_>, Vec<Diagnostic>) -> Result<T>,
+) -> Result<T> {
+    let src = read(input)?;
+    let mut parsed = rgost_parse::parse(&src);
+    let numbering = rgost_core::numbering::number(&mut parsed.document, &Profile::default());
+    parsed.diagnostics.extend(numbering);
+    f(&src, parsed.document, parsed.diagnostics)
+}
+
+/// Каталог исходника: относительно него ищутся изображения.
+fn base_dir(input: &Path) -> &Path {
+    input
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
 /// Выводит промежуточное представление документа (IR) в текстовом виде,
 /// а после него — диагностики разбора и нумерации.
 pub fn dump_ir(input: &Path) -> Result<String> {
-    let src = read(input)?;
-    let mut parsed = rgost_parse::parse(&src);
-    let profile = Profile::default();
-    let numbering = rgost_core::numbering::number(&mut parsed.document, &profile);
-    parsed.diagnostics.extend(numbering);
+    with_document(input, |src, doc, diags| {
+        let mut out = doc.dump();
+        if !diags.is_empty() {
+            out.push_str("\nдиагностики:\n");
+            out.push_str(&format_diagnostics(input, src, &diags));
+        }
+        Ok(out)
+    })
+}
 
-    let mut out = parsed.document.dump();
-    if !parsed.diagnostics.is_empty() {
-        out.push_str("\nдиагностики:\n");
-        out.push_str(&format_diagnostics(input, &src, &parsed.diagnostics));
-    }
-    Ok(out)
+/// Итог сборки PDF.
+#[derive(Debug, Clone)]
+pub struct BuildReport {
+    /// Куда записан PDF.
+    pub pdf: PathBuf,
+    /// Число страниц.
+    pub pages: usize,
+    /// Предупреждения (и ошибки при `force`) в виде `путь:строка:колонка: …`.
+    pub diagnostics: String,
+}
+
+/// Собирает PDF. При ошибках в документе не собирает, если не задан `force`.
+pub fn build(input: &Path, output: Option<&Path>, force: bool) -> Result<BuildReport> {
+    with_document(input, |src, doc, mut diags| {
+        let has_errors = diags.iter().any(|d| d.severity == Severity::Error);
+        if has_errors && !force {
+            return Err(Error::HasErrors {
+                report: format_diagnostics(input, src, &diags),
+            });
+        }
+        let rendered = TypstRenderer.render(&doc, &Profile::default(), base_dir(input))?;
+        diags.extend(rendered.diagnostics.iter().cloned());
+        let pdf = rendered.pdf()?;
+        let path = output
+            .map(Path::to_owned)
+            .unwrap_or_else(|| input.with_extension("pdf"));
+        std::fs::write(&path, pdf).map_err(|source| Error::Write {
+            path: path.clone(),
+            source,
+        })?;
+        Ok(BuildReport {
+            pdf: path,
+            pages: rendered.page_count(),
+            diagnostics: format_diagnostics(input, src, &diags),
+        })
+    })
+}
+
+/// Сгенерированная разметка Typst — для отладки шаблона и генератора.
+pub fn typst_markup(input: &Path) -> Result<String> {
+    with_document(input, |_, doc, _| {
+        let year = rgost_render::world::today().year().unwrap_or(1970);
+        let generated =
+            rgost_render::codegen::generate(&doc, &Profile::default(), base_dir(input), year);
+        Ok(generated.markup)
+    })
 }
 
 /// Диагностики в виде `путь:строка:колонка: серьёзность[код]: сообщение`,
@@ -100,14 +188,13 @@ fn read(path: &Path) -> Result<String> {
     })
 }
 
-/// Собирает PDF и возвращает путь к нему.
-pub fn build(_input: &Path, _output: Option<&Path>) -> Result<PathBuf> {
-    Err(not_implemented("build", "M2"))
-}
-
-/// Растеризует страницу PDF (нумерация с 1) в PNG — для визуальной проверки агентом.
-pub fn render_page(_pdf: &Path, _page: usize) -> Result<Vec<u8>> {
-    Err(not_implemented("render-page", "M2"))
+/// Страница документа (с 1) в PNG — для визуальной проверки вёрстки агентом.
+/// Возвращает изображение и общее число страниц. Ошибки в документе не мешают.
+pub fn render_page(input: &Path, page: usize, ppi: f32) -> Result<(Vec<u8>, usize)> {
+    with_document(input, |_, doc, _| {
+        let rendered = TypstRenderer.render(&doc, &Profile::default(), base_dir(input))?;
+        Ok((rendered.page_png(page, ppi)?, rendered.page_count()))
+    })
 }
 
 /// Проверяет документ на соответствие стандарту.

@@ -1,0 +1,347 @@
+// rgost: шаблон оформления текстовых документов по ГОСТ Р 2.105-2019.
+//
+// Параметры приходят из профиля rgost (`profile`) и метаданных документа
+// (`meta`); номера разделов, таблиц и т. п. уже посчитаны в rgost и
+// передаются готовыми строками.
+//
+// Размеры основных надписей — по ГОСТ 2.104, формы 2 и 2а (не сверены с текстом
+// стандарта, см. docs/PRD.md, 5.1).
+
+#let thin = 0.25mm
+#let thick = 0.5mm
+
+// Профиль доступен вспомогательным функциям через состояние.
+#let cfg = state("rgost-profile", none)
+
+#let or-empty(value) = if value == none { [] } else { value }
+#let field(body, size: 9pt) = text(size: size, hyphenate: false, body)
+#let change-headers = ([Изм.], [Лист], [№ докум.], [Подп.], [Дата])
+
+// Основная надпись по форме 2 — первый лист, 185 × 40 мм.
+#let form2(meta, sheet, sheets) = {
+  let s = meta.signatures
+  let roles = (
+    ([Разраб.], s.at("developer", default: none)),
+    ([Пров.], s.at("checker", default: none)),
+    ([Т. контр.], s.at("tech_control", default: none)),
+    ([Н. контр.], s.at("norm_control", default: none)),
+    ([Утв.], s.at("approver", default: none)),
+  )
+  let c = grid.cell
+  grid(
+    columns: (7mm, 10mm, 23mm, 15mm, 10mm, 70mm, 5mm, 5mm, 5mm, 15mm, 20mm),
+    rows: (5mm,) * 8,
+    stroke: thin,
+    align: center + horizon,
+    inset: 0.5mm,
+    // Графа 2 — обозначение документа.
+    c(x: 5, y: 0, colspan: 6, rowspan: 3, field(size: 14pt, or-empty(meta.designation))),
+    ..change-headers.enumerate().map(((i, t)) => c(x: i, y: 2, field(size: 7pt, t))),
+    ..roles
+      .enumerate()
+      .map(((i, (role, name))) => (
+        c(x: 0, y: 3 + i, colspan: 2, align: left + horizon, field(size: 7pt, role)),
+        c(x: 2, y: 3 + i, align: left + horizon, field(size: 7pt, or-empty(name))),
+      ))
+      .flatten(),
+    // Графа 1 — наименование изделия и документа.
+    c(x: 5, y: 3, rowspan: 5, field(size: 11pt, {
+      or-empty(meta.title)
+      if meta.subtitle != none {
+        linebreak()
+        meta.subtitle
+      }
+    })),
+    c(x: 6, y: 3, colspan: 3, field(size: 7pt)[Лит.]),
+    c(x: 9, y: 3, field(size: 7pt)[Лист]),
+    c(x: 10, y: 3, field(size: 7pt)[Листов]),
+    c(x: 6, y: 4, field(or-empty(meta.litera))),
+    c(x: 9, y: 4, field(str(sheet))),
+    c(x: 10, y: 4, field(str(sheets))),
+    // Графа 9 — организация.
+    c(x: 6, y: 5, colspan: 5, rowspan: 3, field(size: 10pt, or-empty(meta.organization))),
+  )
+}
+
+// Основная надпись по форме 2а — последующие листы, 185 × 15 мм.
+#let form2a(meta, sheet) = {
+  let c = grid.cell
+  grid(
+    columns: (7mm, 10mm, 23mm, 15mm, 10mm, 110mm, 10mm),
+    rows: (5mm,) * 3,
+    stroke: thin,
+    align: center + horizon,
+    inset: 0.5mm,
+    c(x: 5, y: 0, rowspan: 3, field(size: 14pt, or-empty(meta.designation))),
+    c(x: 6, y: 0, rowspan: 3, inset: 0mm, grid(
+      columns: 10mm,
+      rows: (7mm, 8mm),
+      align: center + horizon,
+      stroke: (x, y) => if y == 0 { (bottom: thin) },
+      field(size: 7pt)[Лист],
+      field(str(sheet)),
+    )),
+    ..change-headers.enumerate().map(((i, t)) => c(x: i, y: 2, field(size: 7pt, t))),
+  )
+}
+
+// Рамка и основная надпись на листах начиная с `first`.
+#let frame-layer(p, meta, first) = context {
+  let pg = here().page()
+  if pg >= first {
+    let f = p.frame
+    place(top + left, dx: f.left, dy: f.top, rect(
+      width: p.page.width - f.left - f.right,
+      height: p.page.height - f.top - f.bottom,
+      stroke: thick,
+    ))
+    let sheet = counter(page).get().first()
+    let stamp = if pg == first {
+      form2(meta, sheet, counter(page).final().first())
+    } else {
+      form2a(meta, sheet)
+    }
+    place(bottom + right, dx: -f.right, dy: -f.bottom, box(stroke: thick, stamp))
+  }
+}
+
+// Блок подписи на титульном листе.
+#let sign-block(head, name, year) = block(width: 80mm, {
+  set align(left)
+  upper(head)
+  v(4mm)
+  box(width: 35mm, height: 0.8em, stroke: (bottom: thin))
+  h(2mm)
+  name
+  v(4mm)
+  [«#box(width: 8mm, height: 0.8em, stroke: (bottom: thin))» ]
+  box(width: 30mm, height: 0.8em, stroke: (bottom: thin))
+  [ #year г.]
+})
+
+// Титульный лист (раздел 8 стандарта, упрощённо).
+#let make-title-page(meta, year) = {
+  set par(first-line-indent: 0mm, justify: false)
+  let s = meta.signatures
+  grid(
+    columns: (1fr, 1fr),
+    column-gutter: 10mm,
+    align(left, if "agreed" in s { sign-block([Согласовано], s.agreed, year) }),
+    align(right, if "approver" in s { sign-block([Утверждаю], s.approver, year) }),
+  )
+  v(1fr)
+  align(center, {
+    if meta.organization != none {
+      text(size: 12pt, meta.organization)
+      v(15mm)
+    }
+    text(size: 16pt, weight: "bold", upper(or-empty(meta.title)))
+    if meta.subtitle != none {
+      v(6mm)
+      text(size: 14pt, meta.subtitle)
+    }
+    if meta.designation != none {
+      v(6mm)
+      text(size: 14pt, meta.designation)
+    }
+  })
+  v(1fr)
+  if "developer" in s {
+    align(right, sign-block([Разработал], s.developer, year))
+  }
+  v(1fr)
+  align(center, str(year))
+}
+
+// Главная функция шаблона: `#show: gost.with(...)`.
+#let gost(profile: none, meta: none, frame: true, title-page: true, year: none, body) = {
+  let p = profile
+  let first = if title-page { 2 } else { 1 }
+
+  set document(title: meta.title)
+  set text(
+    font: "PT Astra Serif",
+    size: p.font.body_size,
+    lang: "ru",
+    hyphenate: true,
+    top-edge: "ascender",
+    bottom-edge: "descender",
+  )
+  set par(
+    justify: true,
+    leading: p.text.leading,
+    spacing: p.text.leading,
+    first-line-indent: (amount: p.text.paragraph_indent, all: true),
+  )
+  set page(
+    width: p.page.width,
+    height: p.page.height,
+    margin: if frame {
+      (
+        left: p.frame.left + p.text.inset_horizontal,
+        right: p.frame.right + p.text.inset_horizontal,
+        top: p.frame.top + p.text.inset_vertical,
+        // форма 2а — 15 мм; на первом листе ещё 25 мм резервирует заглушка ниже
+        bottom: p.frame.bottom + 15mm + p.text.inset_vertical,
+      )
+    } else { p.frameless },
+    background: if frame { frame-layer(p, meta, first) },
+    footer: if not frame {
+      context if here().page() >= first { align(center, counter(page).display()) }
+    },
+  )
+  set footnote(numbering: "1)")
+  set footnote.entry(indent: p.text.paragraph_indent)
+  show footnote.entry: set text(size: p.font.small_size)
+
+  show heading: it => {
+    // Заголовки без номера («Содержание» и т. п.) — по центру.
+    if it.has("label") and it.label == <rgost-centered> {
+      return block(width: 100%, above: p.headings.spacing, below: p.headings.spacing, sticky: true, align(
+        center,
+        text(size: p.font.section_heading_size, weight: "bold", hyphenate: false, it.body),
+      ))
+    }
+    let size = if it.level == 1 {
+      p.font.section_heading_size
+    } else if it.level == 2 {
+      p.font.subsection_heading_size
+    } else {
+      p.font.body_size
+    }
+    block(above: p.headings.spacing, below: p.headings.spacing, sticky: true, par(
+      first-line-indent: (amount: p.text.paragraph_indent, all: true),
+      justify: false,
+      text(size: size, weight: "bold", hyphenate: false, it.body),
+    ))
+  }
+
+  cfg.update(p)
+  if title-page {
+    make-title-page(meta, year)
+    pagebreak()
+  }
+  if frame {
+    // Место под форму 2 (40 мм вместо 15 мм формы 2а) на первом листе с рамкой.
+    place(bottom, float: true, clearance: 0mm, block(width: 100%, height: 25mm))
+  }
+  body
+}
+
+// Раздел, подраздел, пункт. `body` уже содержит номер.
+#let section(level: 1, new-page: false, body) = {
+  if new-page { pagebreak(weak: true) }
+  heading(level: level, body)
+}
+
+// Заголовок без номера, по центру: «Содержание», «Лист регистрации изменений».
+#let unnumbered(new-page: false, outlined: true, body) = {
+  if new-page { pagebreak(weak: true) }
+  [#heading(level: 1, outlined: outlined, body) <rgost-centered>]
+}
+
+// Содержание.
+#let toc(new-page: false, title) = {
+  unnumbered(new-page: new-page, outlined: false, title)
+  set par(first-line-indent: 0mm)
+  outline(title: none, indent: auto)
+}
+
+// Приложение (п. 6.3.4): с новой страницы, обозначение и статус по центру.
+#let appendix(designation, status, title) = context {
+  let p = cfg.get()
+  pagebreak(weak: true)
+  // Невидимый заголовок — для содержания и закладок PDF.
+  place(hide(heading(level: 1, [Приложение #designation #title])))
+  set par(first-line-indent: 0mm, justify: false)
+  align(center, text(size: p.font.section_heading_size, weight: "bold")[Приложение #designation])
+  if status != none { align(center)[(#status)] }
+  v(p.headings.spacing / 2)
+  align(center, text(size: p.font.section_heading_size, weight: "bold", hyphenate: false, title))
+  v(p.headings.spacing / 2)
+}
+
+// Элемент перечисления (п. 6.7.2): с абзацного отступа, вложенные — глубже.
+#let item(marker, depth: 0, body) = context {
+  let indent = cfg.get().text.paragraph_indent
+  set par(first-line-indent: 0mm)
+  [#h(indent * (depth + 1))#marker #body]
+}
+
+// Таблица (п. 6.8): «Таблица N — Наименование» слева над таблицей,
+// головка отделена двойной линией и повторяется на каждой странице.
+#let gost-table(number: none, caption: none, columns: 1, header: (), rows: ()) = context {
+  let p = cfg.get()
+  block(sticky: true, par(first-line-indent: 0mm, justify: false, {
+    [Таблица #number]
+    if caption != none [ — #caption]
+  }))
+  set text(size: p.font.small_size)
+  set par(first-line-indent: 0mm, justify: false)
+  let pad-y = 2.2mm
+  block(below: 1.2em, table(
+    columns: (1fr,) * columns,
+    inset: (x: 1.5mm, y: pad-y),
+    stroke: thin,
+    align: left + horizon,
+    table.header(
+      ..header.map(h => align(center, h)),
+      // Узкая пустая строка между двумя линиями — двойная линия под головкой.
+      table.cell(colspan: columns, inset: 0mm, block(height: 0.6mm)),
+    ),
+    ..rows.flatten(),
+  ))
+}
+
+// Рисунок (п. 6.9): по центру, «Рисунок N — Наименование» под ним.
+#let gost-figure(number: none, caption: none, body) = block(width: 100%, breakable: false, {
+  set par(first-line-indent: 0mm, justify: false)
+  align(center, body)
+  v(2mm)
+  align(center, {
+    [Рисунок #number]
+    if caption != none [ — #caption]
+  })
+})
+
+#let missing-image(path) = rect(
+  width: 75%,
+  height: 40mm,
+  stroke: (paint: red, thickness: thin, dash: "dashed"),
+  align(center + horizon, text(fill: red)[нет файла: #raw(path)]),
+)
+
+// Формула (п. 6.10): по центру, номер в скобках у правого края.
+#let gost-formula(number: none, body) = block(width: 100%, grid(
+  columns: (1fr, auto, 1fr),
+  align: (left, center + horizon, right + horizon),
+  [], body, if number != none [(#number)],
+))
+
+// Пояснения к формуле: «где» без абзацного отступа.
+#let gost-where(body) = {
+  set par(first-line-indent: 0mm)
+  body
+}
+
+// Примечание (п. 6.12): «Примечание — …» или «Примечания» и нумерованный список.
+#let note(..items) = context {
+  set text(size: cfg.get().font.small_size)
+  let word(w) = text(tracking: 0.25em, w)
+  let items = items.pos()
+  if items.len() == 1 {
+    par[#word[Примечание] — #items.first()]
+  } else {
+    par(word[Примечания])
+    for (i, it) in items.enumerate() {
+      par[#(i + 1) #it]
+    }
+  }
+}
+
+#let code(lang: none, src) = context {
+  set text(size: cfg.get().font.small_size)
+  raw(block: true, lang: lang, src)
+}
+
+#let unresolved(label) = text(fill: red, [??#label])

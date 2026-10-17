@@ -1,0 +1,116 @@
+---
+source: crates/rgost-render/tests/render.rs
+expression: markup
+---
+#import "/gost.typ": *
+#show: gost.with(
+  profile: (
+    page: (width: 210mm, height: 297mm),
+    frame: (left: 20mm, right: 5mm, top: 5mm, bottom: 5mm),
+    frameless: (left: 30mm, right: 15mm, top: 20mm, bottom: 20mm),
+    text: (inset_horizontal: 5mm, inset_vertical: 10mm, paragraph_indent: 12.5mm, leading: 0.575em),
+    font: (body_size: 12pt, small_size: 10pt, section_heading_size: 14pt, subsection_heading_size: 12pt),
+    headings: (spacing: 24pt),
+  ),
+  meta: (
+    designation: "АБВГ.123456.001 ТЗ",
+    title: "Система учёта заказов",
+    subtitle: "Техническое задание",
+    organization: "ООО «Пример»",
+    litera: "О",
+    signatures: ("approver": "Кузнецов К. К.", "checker": "Петров П. П.", "developer": "Иванов И. И.", "norm_control": "Сидоров С. С.", ),
+  ),
+  frame: true,
+  title-page: true,
+  year: 2026,
+)
+
+#toc(new-page: false)[Содержание]
+
+
+#section(level: 1, new-page: true)[1 Общие положения]
+
+#section(level: 2, new-page: false)[1.1 Наименование системы]
+
+Полное наименование — «Система учёта заказов». Требования к составу данных приведены в таблице 1, структура — на рисунке 1.
+
+
+#section(level: 2, new-page: false)[1.2 Основания для разработки]
+
+Работы выполняют на основании договора#footnote[Договор № 42 от 01.09.2026.];.
+
+
+
+
+#section(level: 1, new-page: true)[2 Требования к системе]
+
+#section(level: 2, new-page: false)[2.1 Состав данных]
+
+#gost-table(
+  number: "1",
+  caption: [Перечень полей заказа],
+  columns: 3,
+  header: ([Поле],[Тип],[Обязательное],),
+  rows: (([Номер],[Строка],[Да],),([Сумма],[Число],[Да],),),
+)
+
+Система должна поддерживать следующие операции:
+
+#item("а)", depth: 0)[создание заказа;]
+
+#item("б)", depth: 0)[изменение заказа:]
+
+#item("1)", depth: 1)[до оплаты — без ограничений;]
+
+#item("2)", depth: 1)[после оплаты — только статуса;]
+
+
+#item("в)", depth: 0)[отмена заказа.]
+
+
+Дополнительно обеспечивают:
+
+#item("-", depth: 0)[журналирование действий;]
+
+#item("-", depth: 0)[резервное копирование.]
+
+
+
+#section(level: 2, new-page: false)[2.2 Расчёт стоимости]
+
+Стоимость заказа рассчитывают по формуле (1).
+
+#gost-formula(number: "1")[$ C = sum_(i=1)^n p_i q_i $]
+
+#gost-where[
+где $p_i$ — цена позиции, руб.;
+
+$q_i$ — количество, шт.
+
+]
+
+#note([Скидки в формуле (1) не учитываются.])
+
+#gost-figure(number: "1", caption: [Структурная схема системы])[#image("img/scheme.svg", width: 75%)]
+
+Подробная схема приведена в приложении А, см. также 1.1.
+
+
+
+#appendix("А", "обязательное", [Схемы подключения])
+
+#section(level: 2, new-page: false)[А.1 Общая схема]
+
+#gost-table(
+  number: "А.1",
+  caption: [Порты подключения],
+  columns: 2,
+  header: ([Порт],[Назначение],),
+  rows: (([443],[HTTPS],),),
+)
+
+#gost-formula(number: "А.1")[$ t = s slash v $]
+
+
+
+#unnumbered(new-page: true)[Лист регистрации изменений]

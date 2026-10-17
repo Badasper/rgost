@@ -26,6 +26,8 @@ pub struct Profile {
     pub page: PageSize,
     /// Отступы рамки от края листа.
     pub frame: Margins,
+    /// Поля листа в режиме без рамки.
+    pub frameless: Margins,
     /// Параметры основного текста.
     pub text: TextParams,
     /// Кегль шрифтов.

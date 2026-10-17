@@ -9,6 +9,7 @@ license.workspace = true
 [dependencies]
 rgost-core.workspace = true
 rgost-parse.workspace = true
+rgost-render.workspace = true
 thiserror.workspace = true
 
 [lints]

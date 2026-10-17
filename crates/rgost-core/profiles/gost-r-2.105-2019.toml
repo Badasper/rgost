@@ -12,6 +12,12 @@ right = 5.0
 top = 5.0
 bottom = 5.0
 
+[frameless]                   # поля без рамки: расширение, в стандарте нет (ориентир — ГОСТ 7.32)
+left = 30.0
+right = 15.0
+top = 20.0
+bottom = 20.0
+
 [text]
 inset_horizontal = 5.0        # п. 5.1.3: не менее 3 мм
 inset_vertical = 10.0         # п. 5.1.3: не менее 10 мм
