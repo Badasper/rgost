@@ -50,6 +50,7 @@ async fn lists_all_tools() {
             "build",
             "check",
             "dump_ir",
+            "init",
             "profile",
             "render_page",
             "rules",
@@ -192,4 +193,21 @@ async fn build_and_render_page_demo() {
     let missing = call(&client, "render_page", json!({ "input": demo, "page": 99 })).await;
     assert_eq!(missing.is_error, Some(true));
     assert_eq!(text(&missing), "в документе 6 стр., страницы 99 нет");
+}
+
+#[tokio::test]
+async fn init_creates_skeleton_once() {
+    let client = connect().await;
+    let dir = std::env::temp_dir().join(format!("rgost-mcp-init-{}", std::process::id()));
+    let args = json!({ "dir": dir.to_str().unwrap(), "kind": "РЭ" });
+
+    let created = call(&client, "init", args.clone()).await;
+    assert_ne!(created.is_error, Some(true), "{}", text(&created));
+    let doc = std::fs::read_to_string(dir.join("document.md")).unwrap();
+    assert!(doc.contains("subtitle = \"Руководство по эксплуатации\""));
+
+    let again = call(&client, "init", args).await;
+    assert_eq!(again.is_error, Some(true));
+    assert!(text(&again).contains("уже существует"));
+    let _ = std::fs::remove_dir_all(&dir);
 }

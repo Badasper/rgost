@@ -185,6 +185,8 @@
         bottom: p.frame.bottom + 15mm + p.text.inset_vertical,
       )
     } else { p.frameless },
+    // Сноски нумеруются заново на каждой странице (п. 6.13.5).
+    header: counter(footnote).update(0),
     background: if frame { frame-layer(p, meta, first) },
     footer: if not frame {
       context if here().page() >= first { align(center, counter(page).display()) }
@@ -247,6 +249,33 @@
   outline(title: none, indent: auto)
 }
 
+// Лист регистрации изменений (п. 5.1.8) по форме ГОСТ 2.503.
+// Ширины граф — по форме стандарта (не сверены с текстом ГОСТ 2.503).
+#let change-log(new-page: false, rows: 25, title) = {
+  unnumbered(new-page: new-page, title)
+  set par(first-line-indent: 0mm, justify: false)
+  let head(body) = align(center + horizon, text(size: 8pt, hyphenate: true, body))
+  table(
+    columns: (10fr, 20fr, 20fr, 20fr, 20fr, 20fr, 25fr, 25fr, 15fr, 10fr),
+    rows: (auto, auto) + (8mm,) * rows,
+    stroke: thin,
+    table.header(
+      table.cell(rowspan: 2, head[Изм.]),
+      table.cell(colspan: 4, head[Номера листов (страниц)]),
+      table.cell(rowspan: 2, head[Всего листов (страниц) в докум.]),
+      table.cell(rowspan: 2, head[№ докум.]),
+      table.cell(rowspan: 2, head[Входящий № сопроводительного докум. и дата]),
+      table.cell(rowspan: 2, head[Подп.]),
+      table.cell(rowspan: 2, head[Дата]),
+      head[изменённых],
+      head[заменённых],
+      head[новых],
+      head[аннулированных],
+    ),
+    ..range(rows * 10).map(_ => []),
+  )
+}
+
 // Приложение (п. 6.3.4): с новой страницы, обозначение и статус по центру.
 #let appendix(designation, status, title) = context {
   let p = cfg.get()
@@ -269,9 +298,11 @@
 }
 
 // Таблица (п. 6.8): «Таблица N — Наименование» слева над таблицей,
-// головка отделена двойной линией и повторяется на каждой странице.
+// головка отделена двойной линией и повторяется на каждой странице,
+// над перенесёнными частями — «Продолжение таблицы N» (п. 6.8.7).
 #let gost-table(number: none, caption: none, columns: 1, header: (), rows: ()) = context {
   let p = cfg.get()
+  let start = here().page()
   block(sticky: true, par(first-line-indent: 0mm, justify: false, {
     [Таблица #number]
     if caption != none [ — #caption]
@@ -285,6 +316,12 @@
     stroke: thin,
     align: left + horizon,
     table.header(
+      // Первая строка головки видна только на перенесённых частях.
+      table.cell(colspan: columns, stroke: none, inset: 0mm, align: left, context {
+        if here().page() > start {
+          block(inset: (bottom: 1.5mm), text(size: p.font.body_size)[Продолжение таблицы #number])
+        }
+      }),
       ..header.map(h => align(center, h)),
       // Узкая пустая строка между двумя линиями — двойная линия под головкой.
       table.cell(colspan: columns, inset: 0mm, block(height: 0.6mm)),

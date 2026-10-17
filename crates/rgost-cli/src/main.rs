@@ -3,6 +3,8 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+mod watch;
+
 use clap::{Parser, Subcommand, ValueEnum};
 use miette::{IntoDiagnostic, Result};
 
@@ -51,6 +53,9 @@ enum Command {
     Watch {
         /// Исходник документа
         input: PathBuf,
+        /// Куда записывать PDF
+        #[arg(short, long)]
+        output: Option<PathBuf>,
     },
     /// Сохранить страницу документа в PNG
     RenderPage {
@@ -104,6 +109,18 @@ enum DocKind {
     /// Программа и методика испытаний
     #[value(name = "ПМ", alias = "pm")]
     Pm,
+}
+
+impl From<DocKind> for rgost::DocKind {
+    fn from(kind: DocKind) -> Self {
+        match kind {
+            DocKind::Tz => Self::Tz,
+            DocKind::Tu => Self::Tu,
+            DocKind::Pz => Self::Pz,
+            DocKind::Re => Self::Re,
+            DocKind::Pm => Self::Pm,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -166,9 +183,12 @@ fn print_human(report: &rgost::CheckReport) {
 
 fn run(command: Command) -> Result<()> {
     match command {
-        Command::Init { .. } => Err(miette::miette!(
-            "`init` ещё не реализовано (этап M4 в docs/PRD.md)"
-        )),
+        Command::Init { kind, dir } => {
+            let path = rgost::init(&dir, kind.into()).into_diagnostic()?;
+            eprintln!("создан {}", path.display());
+            eprintln!("дальше: rgost check {0} && rgost build {0}", path.display());
+            Ok(())
+        }
         Command::Check { .. } => unreachable!("check обрабатывается в main"),
         Command::Rules => {
             for rule in rgost::rules() {
@@ -201,9 +221,7 @@ fn run(command: Command) -> Result<()> {
             print!("{}", rgost::typst_markup(&input).into_diagnostic()?);
             Ok(())
         }
-        Command::Watch { .. } => Err(miette::miette!(
-            "`watch` ещё не реализовано (этап M4 в docs/PRD.md)"
-        )),
+        Command::Watch { input, output } => watch::watch(&input, output.as_deref()),
         Command::DumpIr { input } => {
             println!("{}", rgost::dump_ir(&input).into_diagnostic()?);
             Ok(())

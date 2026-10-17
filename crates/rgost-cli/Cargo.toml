@@ -17,6 +17,7 @@ clap.workspace = true
 miette.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+notify-debouncer-mini = "0.7"
 
 [lints]
 workspace = true

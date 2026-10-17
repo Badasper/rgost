@@ -4,7 +4,11 @@
 //! функция отсюда. Так агент через MCP проверяет тот же код, что запускает
 //! пользователь.
 
+mod init;
+
 use std::path::{Path, PathBuf};
+
+pub use init::{DOCUMENT_FILE, DocKind, init, skeleton};
 
 pub use rgost_core::diag::{Allow, Diagnostic, LineIndex, Severity};
 pub use rgost_core::{Mm, Profile, ProfileError, Pt};
@@ -25,6 +29,9 @@ pub enum Error {
         #[source]
         source: std::io::Error,
     },
+    /// Файл уже существует, перезаписывать его нельзя.
+    #[error("{0} уже существует — rgost init не перезаписывает файлы")]
+    Exists(PathBuf),
     /// Не удалось записать файл.
     #[error("не удалось записать {path}")]
     Write {

@@ -163,8 +163,12 @@ impl<'a, 'src> Gen<'a, 'src> {
                     str_lit(&designation)
                 );
             }
-            SectionKind::Unnumbered if is_toc(s) => {
+            SectionKind::Unnumbered if is_placeholder(s, "содержание") => {
                 let _ = writeln!(self.out, "#toc(new-page: {new_page})[{title}]");
+            }
+            SectionKind::Unnumbered if is_placeholder(s, "лист регистрации изменений") =>
+            {
+                let _ = writeln!(self.out, "#change-log(new-page: {new_page})[{title}]");
             }
             SectionKind::Unnumbered => {
                 let _ = writeln!(self.out, "#unnumbered(new-page: {new_page})[{title}]");
@@ -343,9 +347,10 @@ fn collect_footnotes<'a, 'src>(
     }
 }
 
-/// «Содержание» без вложенных блоков — место для автоматического содержания.
-fn is_toc(s: &Section<'_>) -> bool {
-    s.children.is_empty() && plain_text(&s.title).trim().to_lowercase() == "содержание"
+/// Пустой раздел без номера с заданным заголовком — место для содержимого,
+/// которое rgost генерирует сам («Содержание», «Лист регистрации изменений»).
+fn is_placeholder(s: &Section<'_>, title: &str) -> bool {
+    s.children.is_empty() && plain_text(&s.title).trim().to_lowercase() == title
 }
 
 fn number_text(n: Option<&impl ToString>) -> String {

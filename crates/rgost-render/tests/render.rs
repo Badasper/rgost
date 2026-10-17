@@ -81,3 +81,22 @@ fn demo_markup_snapshot() {
     });
     insta::assert_snapshot!(markup);
 }
+
+/// Сноски на разных страницах и таблица на три страницы: собирается,
+/// разбиение — как в визуальной проверке (сноска «1)» на второй странице,
+/// «Продолжение таблицы 1» на третьей).
+#[test]
+fn footnotes_and_long_table_paginate() {
+    let path = manifest("tests/fixtures/footnotes-long-table.md");
+    let rendered = with_doc(&path, |doc| {
+        TypstRenderer
+            .render(doc, &Profile::default(), path.parent().unwrap())
+            .unwrap_or_else(|e| panic!("{e}"))
+    });
+    assert!(
+        rendered.diagnostics.is_empty(),
+        "{:?}",
+        rendered.diagnostics
+    );
+    assert_eq!(rendered.page_count(), 3);
+}

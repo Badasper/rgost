@@ -57,6 +57,15 @@ pub struct CheckParams {
     pub format: ReportFormat,
 }
 
+/// Параметры инструмента `init`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct InitParams {
+    /// Каталог, в котором создать document.md (создаётся при необходимости).
+    pub dir: String,
+    /// Вид документа: ТЗ, ТУ, ПЗ, РЭ или ПМ (по умолчанию ТЗ).
+    pub kind: Option<String>,
+}
+
 /// Параметры инструмента `build`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct BuildParams {
@@ -128,6 +137,25 @@ impl RgostServer {
                 ReportFormat::Json => report.to_json(),
             };
             vec![ContentBlock::text(body)]
+        }))
+    }
+
+    /// Создаёт каркас документа (document.md) с метаданными и типовыми разделами.
+    /// Существующий файл не перезаписывает.
+    #[tool(name = "init")]
+    async fn init(
+        &self,
+        Parameters(p): Parameters<InitParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let code = p.kind.as_deref().unwrap_or("ТЗ");
+        let Some(kind) = rgost::DocKind::parse(code) else {
+            return Err(ErrorData::invalid_params(
+                format!("неизвестный вид документа «{code}»: ожидается ТЗ, ТУ, ПЗ, РЭ или ПМ"),
+                None,
+            ));
+        };
+        Ok(respond(rgost::init(Path::new(&p.dir), kind), |path| {
+            vec![ContentBlock::text(format!("создан {}", path.display()))]
         }))
     }
 
