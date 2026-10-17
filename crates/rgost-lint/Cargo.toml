@@ -7,6 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+rgost-core.workspace = true
+
+[dev-dependencies]
+rgost-parse.workspace = true
 
 [lints]
 workspace = true

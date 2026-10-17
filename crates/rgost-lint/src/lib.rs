@@ -1,1 +1,49 @@
-//! Правила проверки документа на соответствие ГОСТ Р 2.105-2019 (`rgost check`). Реализация — этап M3.
+//! Проверка документа на соответствие ГОСТ Р 2.105-2019 (`rgost check`).
+//!
+//! Каждое правило — отдельный тип с трейтом [`Rule`]: стабильный код (по нему
+//! правило отключают), пункт стандарта и проверка над пронумерованным IR.
+
+mod rules;
+mod walk;
+
+use rgost_core::diag::Diagnostic;
+use rgost_core::ir::Document;
+
+pub use rules::all_rules;
+
+/// Что видит правило.
+pub struct Context<'a, 'src> {
+    /// Пронумерованный документ со разрешёнными ссылками.
+    pub doc: &'a Document<'src>,
+    /// Исходник — чтобы указывать точное место внутри абзаца.
+    pub src: &'a str,
+}
+
+/// Правило проверки.
+pub trait Rule {
+    /// Стабильный код: `gost::heading-period`.
+    fn code(&self) -> &'static str;
+
+    /// Пункт стандарта или решение PRD, на котором основано правило.
+    fn clause(&self) -> &'static str;
+
+    /// Что проверяет правило — для `rgost rules`.
+    fn summary(&self) -> &'static str;
+
+    /// Проверяет документ и дописывает найденное в `out`.
+    fn check(&self, cx: &Context<'_, '_>, out: &mut Vec<Diagnostic>);
+}
+
+/// Прогоняет все правила. Пункт стандарта проставляется автоматически.
+pub fn lint(doc: &Document<'_>, src: &str) -> Vec<Diagnostic> {
+    let cx = Context { doc, src };
+    let mut out = Vec::new();
+    for rule in all_rules() {
+        let start = out.len();
+        rule.check(&cx, &mut out);
+        for d in &mut out[start..] {
+            d.clause.get_or_insert(rule.clause());
+        }
+    }
+    out
+}

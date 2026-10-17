@@ -14,7 +14,7 @@ mod divs;
 mod refs;
 mod tree;
 
-use rgost_core::diag::{Diagnostic, Span};
+use rgost_core::diag::{Allow, Diagnostic, Span};
 use rgost_core::ir::{Block, Container, Document};
 use rgost_core::metadata::Metadata;
 
@@ -28,14 +28,17 @@ pub struct Parsed<'src> {
     pub document: Document<'src>,
     /// Ошибки и предупреждения разбора.
     pub diagnostics: Vec<Diagnostic>,
+    /// Директивы `<!-- rgost-allow: ... -->`.
+    pub allows: Vec<Allow>,
 }
 
 /// Разбирает исходник документа.
 pub fn parse(src: &str) -> Parsed<'_> {
     let mut diags = Vec::new();
     let mut metadata = None;
+    let mut allows = Vec::new();
     let segments = divs::split(src, &mut diags);
-    let flats = flatten(segments, &mut metadata, &mut diags);
+    let flats = flatten(segments, &mut metadata, &mut allows, &mut diags);
     let flats = attach_captions(flats, &mut diags);
     let body = tree::build(flats, &mut diags);
 
@@ -58,6 +61,7 @@ pub fn parse(src: &str) -> Parsed<'_> {
     Parsed {
         document: Document { meta, body },
         diagnostics: diags,
+        allows,
     }
 }
 
@@ -66,6 +70,7 @@ type RawMetadata<'src> = Option<(std::borrow::Cow<'src, str>, Span)>;
 fn flatten<'src>(
     segments: Vec<Segment<'src>>,
     metadata: &mut RawMetadata<'src>,
+    allows: &mut Vec<Allow>,
     diags: &mut Vec<Diagnostic>,
 ) -> Vec<Flat<'src>> {
     let mut out = Vec::new();
@@ -73,6 +78,7 @@ fn flatten<'src>(
         match segment {
             Segment::Markdown { text, offset } => {
                 let converted = convert::convert(text, offset, diags);
+                allows.extend(converted.allows);
                 if let Some(meta) = converted.metadata {
                     if offset == 0 && metadata.is_none() {
                         *metadata = Some(meta);
@@ -91,7 +97,7 @@ fn flatten<'src>(
                 children,
                 span,
             } => {
-                let inner = attach_captions(flatten(children, metadata, diags), diags);
+                let inner = attach_captions(flatten(children, metadata, allows, diags), diags);
                 let children = plain(inner, diags);
                 let container = Container { children, span };
                 match class {

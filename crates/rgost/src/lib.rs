@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-pub use rgost_core::diag::{Diagnostic, LineIndex, Severity};
+pub use rgost_core::diag::{Allow, Diagnostic, LineIndex, Severity};
 pub use rgost_core::{Mm, Profile, ProfileError, Pt};
 pub use rgost_render::RenderError;
 
@@ -16,14 +16,6 @@ use rgost_render::{Renderer, TypstRenderer};
 /// Ошибка операции rgost.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// Операция запланирована, но ещё не реализована.
-    #[error("`{operation}` ещё не реализовано (этап {stage} в docs/PRD.md)")]
-    NotImplemented {
-        /// Имя операции.
-        operation: &'static str,
-        /// Этап плана, на котором она появится.
-        stage: &'static str,
-    },
     /// Не удалось прочитать файл.
     #[error("не удалось прочитать {path}")]
     Io {
@@ -77,7 +69,9 @@ pub fn load_profile(path: Option<&Path>) -> Result<Profile> {
     })
 }
 
-/// Читает, разбирает и нумерует документ, затем передаёт его в `f`.
+/// Читает документ и прогоняет конвейер: разбор → нумерация → правила
+/// `check` → отключения `rgost-allow`. Документ передаётся в `f` вместе с
+/// диагностиками (по порядку в исходнике).
 ///
 /// Документ заимствует текст исходника, поэтому живёт только внутри `f`.
 fn with_document<T>(
@@ -88,7 +82,38 @@ fn with_document<T>(
     let mut parsed = rgost_parse::parse(&src);
     let numbering = rgost_core::numbering::number(&mut parsed.document, &Profile::default());
     parsed.diagnostics.extend(numbering);
-    f(&src, parsed.document, parsed.diagnostics)
+    parsed
+        .diagnostics
+        .extend(rgost_lint::lint(&parsed.document, &src));
+    let diags = apply_allows(&src, &parsed.document, &parsed.allows, parsed.diagnostics);
+    f(&src, parsed.document, diags)
+}
+
+/// Убирает диагностики, отключённые в метаданных (`[lint] allow`) или
+/// комментарием `<!-- rgost-allow: ... -->` на той же или предыдущей строке.
+fn apply_allows(
+    src: &str,
+    doc: &Document<'_>,
+    allows: &[Allow],
+    mut diags: Vec<Diagnostic>,
+) -> Vec<Diagnostic> {
+    let index = LineIndex::new(src);
+    let global = &doc.meta.lint.allow;
+    let local: Vec<(usize, &[String])> = allows
+        .iter()
+        .map(|a| (index.line_col(a.span.start).0, a.codes.as_slice()))
+        .collect();
+    diags.retain(|d| {
+        if global.iter().any(|c| c == d.code) {
+            return false;
+        }
+        let line = index.line_col(d.span.start).0;
+        !local
+            .iter()
+            .any(|(l, codes)| (*l == line || *l + 1 == line) && codes.iter().any(|c| c == d.code))
+    });
+    diags.sort_by_key(|d| (d.span.start, d.code));
+    diags
 }
 
 /// Каталог исходника: относительно него ищутся изображения.
@@ -160,25 +185,28 @@ pub fn typst_markup(input: &Path) -> Result<String> {
     })
 }
 
-/// Диагностики в виде `путь:строка:колонка: серьёзность[код]: сообщение`,
-/// по порядку в исходнике.
+/// Диагностики в виде `путь:строка:колонка: серьёзность[код]: сообщение (пункт)`
+/// с подсказкой на следующей строке, по порядку в исходнике.
 pub fn format_diagnostics(path: &Path, src: &str, diags: &[Diagnostic]) -> String {
     let index = LineIndex::new(src);
     let mut sorted: Vec<&Diagnostic> = diags.iter().collect();
     sorted.sort_by_key(|d| (d.span.start, d.code));
-    sorted
-        .into_iter()
-        .map(|d| {
-            let (line, col) = index.line_col(d.span.start);
-            format!(
-                "{}:{line}:{col}: {}[{}]: {}\n",
-                path.display(),
-                d.severity,
-                d.code,
-                d.message
-            )
-        })
-        .collect()
+    let mut out = String::new();
+    for d in sorted {
+        let (line, col) = index.line_col(d.span.start);
+        let clause = d.clause.map(|c| format!(" ({c})")).unwrap_or_default();
+        out.push_str(&format!(
+            "{}:{line}:{col}: {}[{}]: {}{clause}\n",
+            path.display(),
+            d.severity,
+            d.code,
+            d.message
+        ));
+        if let Some(note) = &d.note {
+            out.push_str(&format!("    подсказка: {note}\n"));
+        }
+    }
+    out
 }
 
 fn read(path: &Path) -> Result<String> {
@@ -197,13 +225,119 @@ pub fn render_page(input: &Path, page: usize, ppi: f32) -> Result<(Vec<u8>, usiz
     })
 }
 
-/// Проверяет документ на соответствие стандарту.
-pub fn check(_input: &Path) -> Result<()> {
-    Err(not_implemented("check", "M3"))
+/// Итог проверки документа.
+#[derive(Debug, Clone)]
+pub struct CheckReport {
+    /// Проверенный файл.
+    pub path: PathBuf,
+    /// Его текст — для вывода фрагментов в диагностиках.
+    pub source: String,
+    /// Диагностики по порядку в исходнике.
+    pub diagnostics: Vec<Diagnostic>,
 }
 
-fn not_implemented(operation: &'static str, stage: &'static str) -> Error {
-    Error::NotImplemented { operation, stage }
+impl CheckReport {
+    /// Число ошибок.
+    pub fn errors(&self) -> usize {
+        self.count(Severity::Error)
+    }
+
+    /// Число предупреждений.
+    pub fn warnings(&self) -> usize {
+        self.count(Severity::Warning)
+    }
+
+    fn count(&self, severity: Severity) -> usize {
+        self.diagnostics
+            .iter()
+            .filter(|d| d.severity == severity)
+            .count()
+    }
+
+    /// Итоговая строка.
+    pub fn summary(&self) -> String {
+        format!(
+            "ошибок: {}, предупреждений: {}",
+            self.errors(),
+            self.warnings()
+        )
+    }
+
+    /// Текстовый отчёт: диагностики и итоговая строка.
+    pub fn to_text(&self) -> String {
+        let mut out = format_diagnostics(&self.path, &self.source, &self.diagnostics);
+        out.push_str(&self.summary());
+        out.push('\n');
+        out
+    }
+
+    /// Отчёт в JSON — для CI и редакторов (FR-10).
+    pub fn to_json(&self) -> String {
+        let index = LineIndex::new(&self.source);
+        let items: Vec<serde_json::Value> = self
+            .diagnostics
+            .iter()
+            .map(|d| {
+                let (line, column) = index.line_col(d.span.start);
+                let (end_line, end_column) = index.line_col(d.span.end);
+                serde_json::json!({
+                    "file": self.path.display().to_string(),
+                    "line": line,
+                    "column": column,
+                    "end_line": end_line,
+                    "end_column": end_column,
+                    "severity": match d.severity {
+                        Severity::Error => "error",
+                        Severity::Warning => "warning",
+                    },
+                    "code": d.code,
+                    "message": d.message,
+                    "clause": d.clause,
+                    "note": d.note,
+                })
+            })
+            .collect();
+        let report = serde_json::json!({
+            "errors": self.errors(),
+            "warnings": self.warnings(),
+            "diagnostics": items,
+        });
+        serde_json::to_string_pretty(&report).expect("JSON из json! всегда сериализуется")
+    }
+}
+
+/// Проверяет документ на соответствие ГОСТ Р 2.105-2019.
+pub fn check(input: &Path) -> Result<CheckReport> {
+    with_document(input, |src, _, diagnostics| {
+        Ok(CheckReport {
+            path: input.to_owned(),
+            source: src.to_owned(),
+            diagnostics,
+        })
+    })
+}
+
+/// Описание правила проверки.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RuleInfo {
+    /// Код — по нему правило отключают.
+    pub code: &'static str,
+    /// Пункт стандарта.
+    pub clause: &'static str,
+    /// Что проверяет.
+    pub summary: &'static str,
+}
+
+/// Все правила `check`.
+pub fn rules() -> Vec<RuleInfo> {
+    rgost_lint::all_rules()
+        .iter()
+        .map(|r| RuleInfo {
+            code: r.code(),
+            clause: r.clause(),
+            summary: r.summary(),
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -221,12 +355,90 @@ mod tests {
         assert!(matches!(err, Error::Io { .. }));
     }
 
+    /// Временный файл, удаляемый в конце теста.
+    struct TempDoc(PathBuf);
+
+    impl TempDoc {
+        fn new(name: &str, body: &str) -> Self {
+            let path = std::env::temp_dir().join(format!("rgost-{}-{name}.md", std::process::id()));
+            std::fs::write(&path, body).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDoc {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    const META: &str =
+        "+++\n[document]\ndesignation = \"А\"\ntitle = \"Т\"\n[layout]\nframe = false\n+++\n\n";
+
     #[test]
-    fn stubs_name_their_stage() {
-        let err = check(Path::new("doc.md")).unwrap_err();
+    fn check_reports_rules_with_clause_and_note() {
+        let doc = TempDoc::new("check", &format!("{META}# Раздел.\n"));
+        let report = check(&doc.0).unwrap();
+        assert_eq!((report.errors(), report.warnings()), (1, 0));
+        let text = report.to_text();
+        assert!(
+            text.contains(
+                ":9:1: ошибка[gost::heading-period]: точка в конце заголовка «Раздел.» (п. 6.6.2)"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("    подсказка: уберите точку"), "{text}");
+        assert!(text.ends_with("ошибок: 1, предупреждений: 0\n"));
+
+        let json: serde_json::Value = serde_json::from_str(&report.to_json()).unwrap();
+        assert_eq!(json["errors"], 1);
+        assert_eq!(json["diagnostics"][0]["code"], "gost::heading-period");
+        assert_eq!(json["diagnostics"][0]["line"], 9);
+        assert_eq!(json["diagnostics"][0]["clause"], "п. 6.6.2");
+    }
+
+    #[test]
+    fn allow_comment_and_metadata() {
+        let local = TempDoc::new(
+            "allow-local",
+            &format!("{META}<!-- rgost-allow: gost::heading-period -->\n# Раздел.\n\n# Ещё.\n"),
+        );
+        let report = check(&local.0).unwrap();
         assert_eq!(
-            err.to_string(),
-            "`check` ещё не реализовано (этап M3 в docs/PRD.md)"
+            report.errors(),
+            1,
+            "отключена только строка под комментарием"
+        );
+
+        let global = TempDoc::new(
+            "allow-global",
+            "+++\n[document]\ndesignation = \"А\"\ntitle = \"Т\"\n[layout]\nframe = false\n[lint]\nallow = [\"gost::heading-period\"]\n+++\n\n# Раздел.\n\n# Ещё.\n",
+        );
+        assert_eq!(check(&global.0).unwrap().errors(), 0);
+    }
+
+    #[test]
+    fn build_stops_on_errors_unless_forced() {
+        let doc = TempDoc::new("build", &format!("{META}# Раздел.\n"));
+        let pdf = doc.0.with_extension("pdf");
+        let err = build(&doc.0, Some(&pdf), false).unwrap_err();
+        assert!(matches!(err, Error::HasErrors { .. }));
+        assert!(!pdf.exists());
+
+        let report = build(&doc.0, Some(&pdf), true).unwrap();
+        assert_eq!(report.pages, 2, "титульный лист и страница текста");
+        assert!(report.diagnostics.contains("gost::heading-period"));
+        let _ = std::fs::remove_file(&pdf);
+    }
+
+    #[test]
+    fn every_rule_has_code_and_clause() {
+        let rules = rules();
+        assert!(rules.len() >= 10);
+        assert!(
+            rules
+                .iter()
+                .all(|r| r.code.starts_with("gost::") && !r.clause.is_empty())
         );
     }
 }

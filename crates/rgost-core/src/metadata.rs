@@ -19,6 +19,18 @@ pub struct Metadata {
     /// Переопределения оформления для этого документа.
     #[serde(default)]
     pub layout: LayoutMeta,
+    /// Настройки проверки `rgost check`.
+    #[serde(default)]
+    pub lint: LintMeta,
+}
+
+/// Настройки проверки.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LintMeta {
+    /// Коды диагностик, отключённых во всём документе (FR-9).
+    #[serde(default)]
+    pub allow: Vec<String>,
 }
 
 /// Сведения о документе.

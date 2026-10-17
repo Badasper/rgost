@@ -36,6 +36,27 @@ pub struct InputParams {
     pub input: String,
 }
 
+/// Формат отчёта `check`.
+#[derive(Debug, Default, Clone, Copy, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ReportFormat {
+    /// `путь:строка:колонка: …` и итоговая строка.
+    #[default]
+    Text,
+    /// JSON для разбора программой.
+    Json,
+}
+
+/// Параметры инструмента `check`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CheckParams {
+    /// Путь к исходнику документа (.md).
+    pub input: String,
+    /// Формат отчёта: text (по умолчанию) или json.
+    #[serde(default)]
+    pub format: ReportFormat,
+}
+
 /// Параметры инструмента `build`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct BuildParams {
@@ -94,15 +115,28 @@ impl RgostServer {
         }))
     }
 
-    /// Проверяет документ на соответствие ГОСТ Р 2.105-2019 и возвращает диагностики.
+    /// Проверяет документ на соответствие ГОСТ Р 2.105-2019: диагностики с местом,
+    /// пунктом стандарта и подсказкой. Найденные нарушения — не ошибка инструмента.
     #[tool(name = "check")]
     async fn check(
         &self,
-        Parameters(p): Parameters<InputParams>,
+        Parameters(p): Parameters<CheckParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(respond(rgost::check(Path::new(&p.input)), |()| {
-            vec![ContentBlock::text("нарушений не найдено")]
+        Ok(respond(rgost::check(Path::new(&p.input)), |report| {
+            let body = match p.format {
+                ReportFormat::Text => report.to_text(),
+                ReportFormat::Json => report.to_json(),
+            };
+            vec![ContentBlock::text(body)]
         }))
+    }
+
+    /// Правила проверки: код (для `rgost-allow`), пункт стандарта, что проверяет.
+    #[tool(name = "rules")]
+    async fn rules(&self) -> Result<CallToolResult, ErrorData> {
+        let json =
+            serde_json::to_string_pretty(&rgost::rules()).expect("описания правил сериализуются");
+        Ok(CallToolResult::success(vec![ContentBlock::text(json)]))
     }
 
     /// Собирает PDF из исходника: путь к файлу, число страниц и предупреждения.

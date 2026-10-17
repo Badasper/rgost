@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, Options, Parser, Tag, TagEnd};
-use rgost_core::diag::{Diagnostic, Span};
+use rgost_core::diag::{Allow, Diagnostic, Span};
 use rgost_core::ir::{
     Block, CodeBlock, Figure, Footnote, Formula, Inline, Label, List, ListItem, ListStyle,
     Paragraph, Table,
@@ -60,6 +60,8 @@ pub struct Converted<'src> {
     pub flats: Vec<Flat<'src>>,
     /// Текст front matter и его положение.
     pub metadata: Option<(Cow<'src, str>, Span)>,
+    /// Директивы `<!-- rgost-allow: ... -->`.
+    pub allows: Vec<Allow>,
 }
 
 /// Разбирает кусок Markdown, начинающийся в исходнике со смещения `offset`.
@@ -77,12 +79,14 @@ pub fn convert<'src>(
         pos: 0,
         diags,
         metadata: None,
+        allows: Vec::new(),
         list_depth: 0,
     };
     let flats = conv.blocks();
     Converted {
         flats,
         metadata: conv.metadata,
+        allows: conv.allows,
     }
 }
 
@@ -93,6 +97,7 @@ struct Converter<'src, 'd> {
     pos: usize,
     diags: &'d mut Vec<Diagnostic>,
     metadata: Option<(Cow<'src, str>, Span)>,
+    allows: Vec<Allow>,
     list_depth: usize,
 }
 
@@ -113,6 +118,17 @@ impl<'src> Converter<'src, '_> {
 
     fn warn(&mut self, code: &'static str, message: impl Into<String>, span: Span) {
         self.diags.push(Diagnostic::warning(code, message, span));
+    }
+
+    /// HTML: комментарии молча пропускаются (директивы rgost запоминаются),
+    /// остальное — с предупреждением.
+    fn html(&mut self, text: &str, span: Span) {
+        let trimmed = text.trim();
+        if trimmed.starts_with("<!--") && trimmed.ends_with("-->") {
+            self.allows.extend(Allow::parse(trimmed, span));
+        } else {
+            self.warn("parse::html", "HTML пропущен", span);
+        }
     }
 
     /// Пропускает всё до закрывающего события `end` включительно.
@@ -220,6 +236,10 @@ impl<'src> Converter<'src, '_> {
                 );
                 out.extend(self.blocks());
             }
+            Event::Start(Tag::HtmlBlock) => {
+                let text = self.text_until_html_end();
+                self.html(&text, span);
+            }
             Event::Start(tag) => {
                 self.warn(
                     "parse::unsupported",
@@ -233,7 +253,7 @@ impl<'src> Converter<'src, '_> {
                 "горизонтальная линия не поддерживается и пропущена",
                 span,
             ),
-            Event::Html(_) => self.warn("parse::html", "HTML пропущен", span),
+            Event::Html(text) => self.html(&text, span),
             other => self.warn(
                 "parse::unsupported",
                 format!("неожиданное событие пропущено: {other:?}"),
@@ -435,6 +455,19 @@ impl<'src> Converter<'src, '_> {
         cells
     }
 
+    /// Содержимое HTML-блока до его конца.
+    fn text_until_html_end(&mut self) -> String {
+        let mut text = String::new();
+        while let Some((event, _)) = self.next() {
+            match event {
+                Event::Html(t) | Event::Text(t) => text.push_str(&t),
+                Event::End(TagEnd::HtmlBlock) => break,
+                _ => {}
+            }
+        }
+        text
+    }
+
     /// Текст до закрывающего события (код, метаданные).
     fn text_until(&mut self, end: TagEnd) -> Cow<'src, str> {
         let mut text: Option<Cow<'src, str>> = None;
@@ -510,7 +543,7 @@ impl<'src> Converter<'src, '_> {
                     );
                     out.extend(self.inlines(Some(TagEnd::Image)));
                 }
-                Event::InlineHtml(_) => self.warn("parse::html", "HTML пропущен", span),
+                Event::InlineHtml(text) => self.html(&text, span),
                 Event::Start(tag) => {
                     self.warn(
                         "parse::unsupported",

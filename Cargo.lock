@@ -2204,8 +2204,11 @@ name = "rgost"
 version = "0.1.0"
 dependencies = [
  "rgost-core",
+ "rgost-lint",
  "rgost-parse",
  "rgost-render",
+ "serde",
+ "serde_json",
  "thiserror",
 ]
 
@@ -2233,6 +2236,10 @@ dependencies = [
 [[package]]
 name = "rgost-lint"
 version = "0.1.0"
+dependencies = [
+ "rgost-core",
+ "rgost-parse",
+]
 
 [[package]]
 name = "rgost-mcp"

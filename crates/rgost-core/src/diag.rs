@@ -58,27 +58,80 @@ pub struct Diagnostic {
     pub message: String,
     /// Место в исходнике.
     pub span: Span,
+    /// Пункт стандарта, которого касается диагностика: `п. 6.6.2`.
+    pub clause: Option<&'static str>,
+    /// Подсказка, как исправить.
+    pub note: Option<String>,
 }
 
 impl Diagnostic {
     /// Ошибка.
     pub fn error(code: &'static str, message: impl Into<String>, span: Span) -> Self {
-        Self {
-            severity: Severity::Error,
-            code,
-            message: message.into(),
-            span,
-        }
+        Self::new(Severity::Error, code, message, span)
     }
 
     /// Предупреждение.
     pub fn warning(code: &'static str, message: impl Into<String>, span: Span) -> Self {
+        Self::new(Severity::Warning, code, message, span)
+    }
+
+    /// Диагностика заданной серьёзности.
+    pub fn new(
+        severity: Severity,
+        code: &'static str,
+        message: impl Into<String>,
+        span: Span,
+    ) -> Self {
         Self {
-            severity: Severity::Warning,
+            severity,
             code,
             message: message.into(),
             span,
+            clause: None,
+            note: None,
         }
+    }
+
+    /// Указывает пункт стандарта.
+    pub fn with_clause(mut self, clause: &'static str) -> Self {
+        self.clause = Some(clause);
+        self
+    }
+
+    /// Добавляет подсказку.
+    pub fn with_note(mut self, note: impl Into<String>) -> Self {
+        self.note = Some(note.into());
+        self
+    }
+}
+
+/// Директива `<!-- rgost-allow: код, код -->`: отключает диагностики с этими
+/// кодами на строке комментария и на следующей за ней (FR-9).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Allow {
+    /// Отключаемые коды.
+    pub codes: Vec<String>,
+    /// Положение комментария.
+    pub span: Span,
+}
+
+impl Allow {
+    /// Разбирает HTML-комментарий; `None` — если это не директива rgost.
+    pub fn parse(comment: &str, span: Span) -> Option<Self> {
+        let body = comment
+            .trim()
+            .strip_prefix("<!--")?
+            .trim_end()
+            .strip_suffix("-->")?
+            .trim();
+        let codes = body.strip_prefix("rgost-allow:")?;
+        let codes: Vec<String> = codes
+            .split([',', ' '])
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+            .map(str::to_owned)
+            .collect();
+        (!codes.is_empty()).then_some(Self { codes, span })
     }
 }
 
@@ -112,6 +165,17 @@ impl<'src> LineIndex<'src> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_allow_directive() {
+        let a = Allow::parse(
+            "<!-- rgost-allow: gost::ref-word, gost::table-ref -->",
+            Span::default(),
+        )
+        .unwrap();
+        assert_eq!(a.codes, ["gost::ref-word", "gost::table-ref"]);
+        assert!(Allow::parse("<!-- обычный комментарий -->", Span::default()).is_none());
+    }
 
     #[test]
     fn line_col_counts_chars_not_bytes() {

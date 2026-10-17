@@ -10,6 +10,9 @@ license.workspace = true
 rgost-core.workspace = true
 rgost-parse.workspace = true
 rgost-render.workspace = true
+rgost-lint.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 
 [lints]

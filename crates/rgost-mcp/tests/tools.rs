@@ -52,6 +52,7 @@ async fn lists_all_tools() {
             "dump_ir",
             "profile",
             "render_page",
+            "rules",
             "typst_markup"
         ]
     );
@@ -76,13 +77,63 @@ async fn missing_profile_is_tool_error_with_cause() {
 }
 
 #[tokio::test]
-async fn unimplemented_tool_names_its_stage() {
+async fn check_reports_in_text_and_json() {
     let client = connect().await;
-    let result = call(&client, "check", json!({ "input": "doc.md" })).await;
-    assert_eq!(result.is_error, Some(true));
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../rgost-parse/tests/fixtures/headings.md"
+    );
+    let result = call(&client, "check", json!({ "input": fixture })).await;
+    assert_ne!(
+        result.is_error,
+        Some(true),
+        "нарушения — не ошибка инструмента"
+    );
+    assert!(
+        text(&result).contains("ошибка[gost::heading-level]"),
+        "{}",
+        text(&result)
+    );
+
+    let result = call(
+        &client,
+        "check",
+        json!({ "input": fixture, "format": "json" }),
+    )
+    .await;
+    let report: Value = serde_json::from_str(text(&result)).unwrap();
+    assert!(report["errors"].as_u64().unwrap() >= 1);
+
+    let demo = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/demo/document.md"
+    );
+    let result = call(&client, "check", json!({ "input": demo })).await;
     assert_eq!(
         text(&result),
-        "`check` ещё не реализовано (этап M3 в docs/PRD.md)"
+        "ошибок: 0, предупреждений: 0\n",
+        "демо-документ без замечаний"
+    );
+}
+
+#[tokio::test]
+async fn rules_lists_codes_and_clauses() {
+    let client = connect().await;
+    let result = call(&client, "rules", json!({})).await;
+    let rules: Value = serde_json::from_str(text(&result)).unwrap();
+    let codes: Vec<_> = rules
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["code"].as_str().unwrap())
+        .collect();
+    assert!(codes.contains(&"gost::table-ref"));
+    assert!(
+        rules
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| !r["clause"].as_str().unwrap().is_empty())
     );
 }
 

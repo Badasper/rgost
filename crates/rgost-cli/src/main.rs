@@ -1,6 +1,7 @@
 //! `rgost` — оформление текстовых документов по ГОСТ Р 2.105-2019 с выводом в PDF.
 
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use miette::{IntoDiagnostic, Result};
@@ -75,6 +76,8 @@ enum Command {
         /// Исходник документа
         input: PathBuf,
     },
+    /// Перечислить правила проверки
+    Rules,
     /// Показать действующий профиль оформления (JSON)
     Profile {
         /// TOML-профиль; без него — встроенный
@@ -111,13 +114,68 @@ enum OutputFormat {
     Json,
 }
 
-fn main() -> Result<()> {
+fn main() -> Result<ExitCode> {
     let cli = Cli::parse();
-    match cli.command {
+    if let Command::Check { input, format } = &cli.command {
+        return check(input, *format);
+    }
+    run(cli.command)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `rgost check`: код возврата 1, если есть ошибки (предупреждения не мешают).
+fn check(input: &std::path::Path, format: OutputFormat) -> Result<ExitCode> {
+    let report = rgost::check(input).into_diagnostic()?;
+    match format {
+        OutputFormat::Json => println!("{}", report.to_json()),
+        OutputFormat::Human => print_human(&report),
+    }
+    Ok(if report.errors() > 0 {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
+/// Диагностики в стиле rustc: фрагмент исходника с подчёркнутым местом.
+fn print_human(report: &rgost::CheckReport) {
+    let source = miette::NamedSource::new(report.path.display().to_string(), report.source.clone());
+    for d in &report.diagnostics {
+        let severity = match d.severity {
+            rgost::Severity::Error => miette::Severity::Error,
+            rgost::Severity::Warning => miette::Severity::Warning,
+        };
+        let span = d.span.start..d.span.end.max(d.span.start);
+        let mut diag = miette::MietteDiagnostic::new(d.message.clone())
+            .with_code(d.code)
+            .with_severity(severity)
+            .with_label(miette::LabeledSpan::new_with_span(
+                d.clause.map(str::to_owned),
+                span,
+            ));
+        if let Some(note) = &d.note {
+            diag = diag.with_help(note.clone());
+        }
+        eprintln!(
+            "{:?}",
+            miette::Report::new(diag).with_source_code(source.clone())
+        );
+    }
+    eprintln!("{}", report.summary());
+}
+
+fn run(command: Command) -> Result<()> {
+    match command {
         Command::Init { .. } => Err(miette::miette!(
             "`init` ещё не реализовано (этап M4 в docs/PRD.md)"
         )),
-        Command::Check { input, format: _ } => Ok(rgost::check(&input).into_diagnostic()?),
+        Command::Check { .. } => unreachable!("check обрабатывается в main"),
+        Command::Rules => {
+            for rule in rgost::rules() {
+                println!("{:<24} {:<36} {}", rule.code, rule.clause, rule.summary);
+            }
+            Ok(())
+        }
         Command::Build {
             input,
             output,
