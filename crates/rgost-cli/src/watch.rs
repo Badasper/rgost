@@ -68,7 +68,7 @@ fn is_watched(path: &Path) -> bool {
 /// Собирает PDF и печатает итог; ошибки не прерывают наблюдение.
 fn rebuild(input: &Path, pdf: &Path) {
     let started = Instant::now();
-    match rgost::build(input, Some(pdf), false) {
+    match rgost::build(input, Some(pdf), rgost::BuildOptions::default()) {
         Ok(report) => {
             eprint!("{}", report.diagnostics);
             eprintln!(

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 pub use init::{DOCUMENT_FILE, DocKind, init, skeleton};
 
 pub use rgost_core::diag::{Allow, Diagnostic, LineIndex, Severity};
+pub use rgost_core::metadata::PdfA;
 pub use rgost_core::{Mm, Profile, ProfileError, Pt};
 pub use rgost_render::RenderError;
 
@@ -153,10 +154,22 @@ pub struct BuildReport {
     pub pages: usize,
     /// Предупреждения (и ошибки при `force`) в виде `путь:строка:колонка: …`.
     pub diagnostics: String,
+    /// Уровень PDF/A, если он был включён.
+    pub pdf_a: Option<PdfA>,
+}
+
+/// Параметры сборки.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BuildOptions {
+    /// Собирать, даже если в документе есть ошибки.
+    pub force: bool,
+    /// PDF/A; переопределяет `[output] pdf_a` из метаданных.
+    pub pdf_a: Option<PdfA>,
 }
 
 /// Собирает PDF. При ошибках в документе не собирает, если не задан `force`.
-pub fn build(input: &Path, output: Option<&Path>, force: bool) -> Result<BuildReport> {
+pub fn build(input: &Path, output: Option<&Path>, options: BuildOptions) -> Result<BuildReport> {
+    let BuildOptions { force, pdf_a } = options;
     with_document(input, |src, doc, mut diags| {
         let has_errors = diags.iter().any(|d| d.severity == Severity::Error);
         if has_errors && !force {
@@ -164,7 +177,10 @@ pub fn build(input: &Path, output: Option<&Path>, force: bool) -> Result<BuildRe
                 report: format_diagnostics(input, src, &diags),
             });
         }
-        let rendered = TypstRenderer.render(&doc, &Profile::default(), base_dir(input))?;
+        let mut rendered = TypstRenderer.render(&doc, &Profile::default(), base_dir(input))?;
+        if pdf_a.is_some() {
+            rendered.pdf_a = pdf_a;
+        }
         diags.extend(rendered.diagnostics.iter().cloned());
         let pdf = rendered.pdf()?;
         let path = output
@@ -178,6 +194,7 @@ pub fn build(input: &Path, output: Option<&Path>, force: bool) -> Result<BuildRe
             pdf: path,
             pages: rendered.page_count(),
             diagnostics: format_diagnostics(input, src, &diags),
+            pdf_a: rendered.pdf_a,
         })
     })
 }
@@ -428,14 +445,43 @@ mod tests {
     fn build_stops_on_errors_unless_forced() {
         let doc = TempDoc::new("build", &format!("{META}# Раздел.\n"));
         let pdf = doc.0.with_extension("pdf");
-        let err = build(&doc.0, Some(&pdf), false).unwrap_err();
+        let err = build(&doc.0, Some(&pdf), BuildOptions::default()).unwrap_err();
         assert!(matches!(err, Error::HasErrors { .. }));
         assert!(!pdf.exists());
 
-        let report = build(&doc.0, Some(&pdf), true).unwrap();
+        let forced = BuildOptions {
+            force: true,
+            ..Default::default()
+        };
+        let report = build(&doc.0, Some(&pdf), forced).unwrap();
         assert_eq!(report.pages, 2, "титульный лист и страница текста");
         assert!(report.diagnostics.contains("gost::heading-period"));
         let _ = std::fs::remove_file(&pdf);
+    }
+
+    /// FR-14: одинаковый вход — побайтно одинаковый PDF, в том числе PDF/A.
+    #[test]
+    fn build_is_deterministic_and_supports_pdf_a() {
+        let doc = TempDoc::new("determinism", &format!("{META}# Раздел\n\nТекст.\n"));
+        let pdf = |name: &str, pdf_a| {
+            let path = doc
+                .0
+                .with_file_name(format!("rgost-{}-{name}.pdf", std::process::id()));
+            let options = BuildOptions {
+                pdf_a,
+                ..Default::default()
+            };
+            let report = build(&doc.0, Some(&path), options).unwrap();
+            assert_eq!(report.pdf_a, pdf_a);
+            let bytes = std::fs::read(&path).unwrap();
+            let _ = std::fs::remove_file(&path);
+            bytes
+        };
+        assert_eq!(pdf("a", None), pdf("b", None));
+        let archival = pdf("c", Some(PdfA::A2b));
+        assert_eq!(archival, pdf("d", Some(PdfA::A2b)));
+        let text = String::from_utf8_lossy(&archival);
+        assert!(text.contains("pdfaid:part"), "в XMP есть отметка PDF/A");
     }
 
     #[test]

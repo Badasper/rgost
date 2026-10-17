@@ -22,6 +22,52 @@ pub struct Metadata {
     /// Настройки проверки `rgost check`.
     #[serde(default)]
     pub lint: LintMeta,
+    /// Настройки выходного файла.
+    #[serde(default)]
+    pub output: OutputMeta,
+}
+
+/// Настройки выходного файла.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutputMeta {
+    /// Уровень соответствия PDF/A для архивного хранения.
+    pub pdf_a: Option<PdfA>,
+}
+
+/// Уровень соответствия PDF/A (ISO 19005).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PdfA {
+    /// PDF/A-2b: визуальное воспроизведение.
+    #[serde(rename = "2b")]
+    A2b,
+    /// PDF/A-2u: плюс извлекаемый текст в Юникоде.
+    #[serde(rename = "2u")]
+    A2u,
+    /// PDF/A-3b: как 2b, но с вложенными файлами.
+    #[serde(rename = "3b")]
+    A3b,
+}
+
+impl PdfA {
+    /// Все поддерживаемые уровни.
+    pub const ALL: [PdfA; 3] = [Self::A2b, Self::A2u, Self::A3b];
+
+    /// Короткое имя: `2b`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::A2b => "2b",
+            Self::A2u => "2u",
+            Self::A3b => "3b",
+        }
+    }
+
+    /// Разбирает `2b`, `a-2b`, `PDF/A-2b`.
+    pub fn parse(s: &str) -> Option<Self> {
+        let s = s.trim().to_lowercase();
+        let s = s.trim_start_matches("pdf/").trim_start_matches("a-");
+        Self::ALL.into_iter().find(|p| p.as_str() == s)
+    }
 }
 
 /// Настройки проверки.

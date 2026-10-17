@@ -211,3 +211,31 @@ async fn init_creates_skeleton_once() {
     assert!(text(&again).contains("уже существует"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn build_pdf_a_and_rejects_unknown_level() {
+    let client = connect().await;
+    let demo = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/demo/document.md"
+    );
+    let out = std::env::temp_dir().join(format!("rgost-mcp-pdfa-{}.pdf", std::process::id()));
+
+    let built = call(
+        &client,
+        "build",
+        json!({ "input": demo, "output": out.to_str().unwrap(), "pdf_a": "2b" }),
+    )
+    .await;
+    assert_ne!(built.is_error, Some(true), "{}", text(&built));
+    let bytes = std::fs::read(&out).unwrap();
+    assert!(String::from_utf8_lossy(&bytes).contains("pdfaid:part"));
+    let _ = std::fs::remove_file(&out);
+
+    let request = CallToolRequestParams::new("build")
+        .with_arguments(serde_json::from_value(json!({ "input": demo, "pdf_a": "9z" })).unwrap());
+    assert!(
+        client.call_tool(request).await.is_err(),
+        "неверный уровень — ошибка параметров"
+    );
+}

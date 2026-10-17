@@ -76,6 +76,8 @@ pub struct BuildParams {
     /// Собрать, даже если в документе есть ошибки.
     #[serde(default)]
     pub force: bool,
+    /// PDF/A для архивного хранения: 2b, 2u или 3b.
+    pub pdf_a: Option<String>,
 }
 
 /// Параметры инструмента `render_page`.
@@ -174,8 +176,22 @@ impl RgostServer {
         Parameters(p): Parameters<BuildParams>,
     ) -> Result<CallToolResult, ErrorData> {
         let output = p.output.map(PathBuf::from);
+        let pdf_a = match p.pdf_a.as_deref().map(|s| (s, rgost::PdfA::parse(s))) {
+            None => None,
+            Some((_, Some(level))) => Some(level),
+            Some((s, None)) => {
+                return Err(ErrorData::invalid_params(
+                    format!("неизвестный уровень PDF/A «{s}»: ожидается 2b, 2u или 3b"),
+                    None,
+                ));
+            }
+        };
+        let options = rgost::BuildOptions {
+            force: p.force,
+            pdf_a,
+        };
         Ok(respond(
-            rgost::build(Path::new(&p.input), output.as_deref(), p.force),
+            rgost::build(Path::new(&p.input), output.as_deref(), options),
             |report| {
                 vec![ContentBlock::text(format!(
                     "PDF: {}\nстраниц: {}\n{}",

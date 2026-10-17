@@ -187,7 +187,12 @@ mod tests {
             // повторный init не перезаписывает файл
             assert!(matches!(init(&sub, kind), Err(Error::Exists(_))));
         }
-        let built = crate::build(&dir.join("tz").join(DOCUMENT_FILE), None, false).unwrap();
+        let built = crate::build(
+            &dir.join("tz").join(DOCUMENT_FILE),
+            None,
+            Default::default(),
+        )
+        .unwrap();
         assert!(
             built.pages >= 4,
             "титульный, содержание, разделы, лист регистрации"

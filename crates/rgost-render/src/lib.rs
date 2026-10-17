@@ -12,8 +12,10 @@ use std::path::Path;
 use rgost_core::Profile;
 use rgost_core::diag::Diagnostic;
 use rgost_core::ir::Document;
+use rgost_core::metadata::PdfA;
 use typst::WorldExt;
 use typst::diag::SourceDiagnostic;
+use typst::foundations::{Datetime, Smart};
 use typst::syntax::DiagSpanKind;
 use typst_layout::PagedDocument;
 
@@ -66,6 +68,15 @@ impl Renderer for TypstRenderer {
         root: &Path,
     ) -> Result<Rendered, RenderError> {
         let today = world::today();
+        // Идентификатор PDF — из обозначения документа: одинаковый вход даёт
+        // побайтно одинаковый файл (FR-14).
+        let d = &doc.meta.document;
+        let ident = d
+            .designation
+            .clone()
+            .or_else(|| d.title.clone())
+            .unwrap_or_else(|| "rgost".to_owned());
+        let pdf_a = doc.meta.output.pdf_a;
         let year = today.year().unwrap_or(1970);
         let generated = codegen::generate(doc, profile, root, year);
         let world = GostWorld::new(generated.markup.clone(), root.to_owned(), today);
@@ -84,6 +95,9 @@ impl Renderer for TypstRenderer {
                 document,
                 markup: generated.markup,
                 diagnostics,
+                pdf_a,
+                ident,
+                date: today,
             }),
             Err(errors) => Err(RenderError::Typst(
                 errors
@@ -103,6 +117,10 @@ pub struct Rendered {
     pub markup: String,
     /// Предупреждения вывода.
     pub diagnostics: Vec<Diagnostic>,
+    /// Уровень PDF/A; по умолчанию — из метаданных документа.
+    pub pdf_a: Option<PdfA>,
+    ident: String,
+    date: Datetime,
 }
 
 impl Rendered {
@@ -113,7 +131,35 @@ impl Rendered {
 
     /// PDF.
     pub fn pdf(&self) -> Result<Vec<u8>, RenderError> {
-        typst_pdf::pdf(&self.document, &typst_pdf::PdfOptions::default()).map_err(|errors| {
+        let standards = match self.pdf_a {
+            None => typst_pdf::PdfStandards::default(),
+            Some(level) => {
+                let standard = match level {
+                    PdfA::A2b => typst_pdf::PdfStandard::A_2b,
+                    PdfA::A2u => typst_pdf::PdfStandard::A_2u,
+                    PdfA::A3b => typst_pdf::PdfStandard::A_3b,
+                };
+                typst_pdf::PdfStandards::new(&[standard])
+                    .map_err(|e| RenderError::Typst(e.message().to_string()))?
+            }
+        };
+        let timestamp = Datetime::from_ymd_hms(
+            self.date.year().unwrap_or(1970),
+            self.date.month().unwrap_or(1),
+            self.date.day().unwrap_or(1),
+            0,
+            0,
+            0,
+        )
+        .map(typst_pdf::Timestamp::new_utc);
+        let options = typst_pdf::PdfOptions {
+            ident: Smart::Custom(self.ident.clone()),
+            creator: Smart::Custom(Some(format!("rgost {}", env!("CARGO_PKG_VERSION")))),
+            timestamp,
+            standards,
+            ..Default::default()
+        };
+        typst_pdf::pdf(&self.document, &options).map_err(|errors| {
             RenderError::Typst(
                 errors
                     .iter()

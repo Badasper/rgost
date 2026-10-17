@@ -48,6 +48,9 @@ enum Command {
         /// Собрать, даже если check нашёл ошибки
         #[arg(long)]
         force: bool,
+        /// Сохранить в PDF/A (2b, 2u, 3b) для архивного хранения
+        #[arg(long, value_parser = parse_pdf_a)]
+        pdf_a: Option<rgost::PdfA>,
     },
     /// Пересобирать PDF при изменении файлов
     Watch {
@@ -181,6 +184,11 @@ fn print_human(report: &rgost::CheckReport) {
     eprintln!("{}", report.summary());
 }
 
+fn parse_pdf_a(s: &str) -> std::result::Result<rgost::PdfA, String> {
+    rgost::PdfA::parse(s)
+        .ok_or_else(|| format!("неизвестный уровень PDF/A «{s}»: ожидается 2b, 2u или 3b"))
+}
+
 fn run(command: Command) -> Result<()> {
     match command {
         Command::Init { kind, dir } => {
@@ -200,10 +208,20 @@ fn run(command: Command) -> Result<()> {
             input,
             output,
             force,
+            pdf_a,
         } => {
-            let report = rgost::build(&input, output.as_deref(), force).into_diagnostic()?;
+            let options = rgost::BuildOptions { force, pdf_a };
+            let report = rgost::build(&input, output.as_deref(), options).into_diagnostic()?;
             eprint!("{}", report.diagnostics);
-            eprintln!("готово: {} ({} стр.)", report.pdf.display(), report.pages);
+            let archival = report
+                .pdf_a
+                .map(|a| format!(", PDF/A-{}", a.as_str()))
+                .unwrap_or_default();
+            eprintln!(
+                "готово: {} ({} стр.{archival})",
+                report.pdf.display(),
+                report.pages
+            );
             Ok(())
         }
         Command::RenderPage {
