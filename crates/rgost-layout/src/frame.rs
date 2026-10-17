@@ -20,6 +20,9 @@ impl Color {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Item {
     /// Текст: `x` — начало, `baseline` — базовая линия.
+    ///
+    /// Повёрнутый текст (`rotated`) идёт снизу вверх: (`x`, `baseline`) —
+    /// начало базовой линии, она направлена вверх по странице.
     Text {
         /// Левый край, пт.
         x: f32,
@@ -29,6 +32,8 @@ pub enum Item {
         run: Shaped,
         /// Цвет.
         color: Color,
+        /// Повёрнут на 90° против часовой стрелки.
+        rotated: bool,
     },
     /// Отрезок.
     Line {
@@ -59,6 +64,19 @@ pub struct Page {
     pub height: f32,
     /// Элементы в порядке рисования.
     pub items: Vec<Item>,
+}
+
+impl Item {
+    /// Горизонтальный чёрный текст.
+    pub fn text(x: f32, baseline: f32, run: Shaped) -> Self {
+        Self::Text {
+            x,
+            baseline,
+            run,
+            color: Color::BLACK,
+            rotated: false,
+        }
+    }
 }
 
 impl Page {

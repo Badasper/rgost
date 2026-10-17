@@ -10,6 +10,7 @@ pub mod linebreak;
 pub mod pdf;
 pub mod raster;
 pub mod shape;
+pub mod stamp;
 pub mod text;
 
 use std::path::Path;

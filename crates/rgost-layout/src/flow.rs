@@ -19,9 +19,6 @@ fn pt(mm: Mm) -> f32 {
     Pt::from(mm).0 as f32
 }
 
-/// Толщина основной линии рамки, пт (0,5 мм).
-const THICK: f32 = 1.42;
-
 /// Свёрстанный документ.
 pub struct Laid {
     /// Страницы.
@@ -188,6 +185,7 @@ impl Flow<'_, '_> {
                     baseline: top + ascender,
                     run,
                     color,
+                    rotated: false,
                 });
             }
         }
@@ -426,6 +424,7 @@ impl Flow<'_, '_> {
                     baseline: *y,
                     run,
                     color: Color::BLACK,
+                    rotated: false,
                 });
                 *y += face(style).descender(size) + gap;
             };
@@ -445,55 +444,22 @@ impl Flow<'_, '_> {
         center(&year.to_string(), Style::Regular, 12.0, 0.0, &mut y, page);
     }
 
-    /// Рамки и упрощённые основные надписи (шаг N2) или номера страниц.
+    /// Рамка, основные надписи и дополнительные графы или номера страниц.
     fn finish_pages(&mut self) {
         let total = self.pages.len();
         for index in self.first_content..total {
             let (w, h) = self.page_size();
             if self.frame {
-                let f = &self.p.frame;
-                let (fl, fr, ft, fb) = (pt(f.left), pt(f.right), pt(f.top), pt(f.bottom));
-                let stamp_h = if index == self.first_content {
-                    40.0
-                } else {
-                    15.0
-                };
-                let (sw, sh) = (pt(Mm(185.0)), pt(Mm(stamp_h)));
-                let designation = self
-                    .doc
-                    .meta
-                    .document
-                    .designation
-                    .clone()
-                    .unwrap_or_default();
-                let page = &mut self.pages[index];
-                page.items.push(Item::Rect {
-                    origin: (fl, ft),
-                    size: (w - fl - fr, h - ft - fb),
-                    width: THICK,
-                });
-                let stamp_x = w - fr - sw;
-                let stamp_y = h - fb - sh;
-                page.items.push(Item::Rect {
-                    origin: (stamp_x, stamp_y),
-                    size: (sw, sh),
-                    width: THICK,
-                });
-                // Обозначение и номер листа — чтобы страницы различались до шага N2.
-                let des = shape(&designation, Style::Regular, 14.0);
-                page.items.push(Item::Text {
-                    x: stamp_x + (sw - des.width) / 2.0,
-                    baseline: stamp_y + pt(Mm(10.0)),
-                    run: des,
-                    color: Color::BLACK,
-                });
-                let num = shape(&(index + 1).to_string(), Style::Regular, 10.0);
-                page.items.push(Item::Text {
-                    x: stamp_x + sw - pt(Mm(5.0)) - num.width / 2.0,
-                    baseline: stamp_y + pt(Mm(10.0)),
-                    run: num,
-                    color: Color::BLACK,
-                });
+                let first = index == self.first_content;
+                let meta = &self.doc.meta;
+                crate::stamp::decorate(
+                    &mut self.pages[index],
+                    self.p,
+                    meta,
+                    index + 1,
+                    total,
+                    first,
+                );
             } else {
                 let num = shape(&(index + 1).to_string(), Style::Regular, self.body());
                 let baseline = h - pt(self.p.frameless.bottom) / 2.0;
@@ -503,6 +469,7 @@ impl Flow<'_, '_> {
                     baseline,
                     run: num,
                     color: Color::BLACK,
+                    rotated: false,
                 });
             }
         }

@@ -138,13 +138,20 @@ fn content(page: &Page, used: &HashMap<Style, UsedFont>) -> Vec<u8> {
                 baseline,
                 run,
                 color,
+                rotated,
             } => {
                 let font = face(run.style);
                 let remapper = &used[&run.style].remapper;
                 c.set_fill_rgb(color.0, color.1, color.2);
                 c.begin_text();
                 c.set_font(font_name(run.style), run.size);
-                c.set_text_matrix([1.0, 0.0, 0.0, 1.0, *x, page.height - baseline]);
+                // Поворот на 90° против часовой: ось x текста смотрит вверх.
+                let (a, b, cc, d) = if *rotated {
+                    (0.0, 1.0, -1.0, 0.0)
+                } else {
+                    (1.0, 0.0, 0.0, 1.0)
+                };
+                c.set_text_matrix([a, b, cc, d, *x, page.height - baseline]);
                 let mut shown = c.show_positioned();
                 let mut items = shown.items();
                 let mut chunk: Vec<u8> = Vec::new();

@@ -15,14 +15,20 @@ struct Sink {
     scale: f32,
     /// Пикселей на пт.
     px: f32,
+    /// Текст повёрнут на 90° против часовой.
+    rotated: bool,
 }
 
 impl Sink {
     fn map(&self, x: f32, y: f32) -> (f32, f32) {
-        (
-            (self.origin.0 + x * self.scale) * self.px,
-            (self.origin.1 - y * self.scale) * self.px,
-        )
+        let (dx, dy) = (x * self.scale, y * self.scale);
+        // Вдоль базовой линии — вправо или вверх; «вверх» глифа — вверх или влево.
+        let (px, py) = if self.rotated {
+            (self.origin.0 - dy, self.origin.1 - dx)
+        } else {
+            (self.origin.0 + dx, self.origin.1 - dy)
+        };
+        (px * self.px, py * self.px)
     }
 }
 
@@ -68,6 +74,7 @@ pub fn render(page: &Page, ppi: f32) -> Result<Vec<u8>, String> {
                 baseline,
                 run,
                 color,
+                rotated,
             } => {
                 let font = face(run.style);
                 let mut paint = Paint::default();
@@ -75,11 +82,17 @@ pub fn render(page: &Page, ppi: f32) -> Result<Vec<u8>, String> {
                 paint.anti_alias = true;
                 let mut pen = *x;
                 for g in &run.glyphs {
+                    let origin = if *rotated {
+                        (*x, *baseline - (pen - *x))
+                    } else {
+                        (pen, *baseline)
+                    };
                     let mut sink = Sink {
                         path: PathBuilder::new(),
-                        origin: (pen, *baseline),
+                        origin,
                         scale: run.size / font.upem,
                         px,
+                        rotated: *rotated,
                     };
                     if font.face.outline_glyph(GlyphId(g.id), &mut sink).is_some() {
                         if let Some(path) = sink.path.finish() {
