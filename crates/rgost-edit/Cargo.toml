@@ -1,0 +1,23 @@
+[package]
+name = "rgost-edit"
+description = "rgost: редактор с живым предпросмотром в браузере (rgost edit)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+rgost.workspace = true
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws", "json"] }
+notify-debouncer-mini = "0.7"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "net", "time"] }
+
+[dev-dependencies]
+tokio-tungstenite = "0.28"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+
+[lints]
+workspace = true

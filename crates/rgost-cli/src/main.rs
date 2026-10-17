@@ -55,6 +55,20 @@ enum Command {
         #[arg(long, value_parser = parse_engine, default_value = "typst")]
         engine: rgost::Engine,
     },
+    /// Редактор с живым предпросмотром в браузере
+    Edit {
+        /// Исходник документа
+        input: PathBuf,
+        /// Порт на 127.0.0.1 (0 — любой свободный)
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+        /// Не открывать браузер
+        #[arg(long)]
+        no_open: bool,
+        /// Движок вёрстки: typst (по умолчанию) или native (учебный)
+        #[arg(long, value_parser = parse_engine, default_value = "typst")]
+        engine: rgost::Engine,
+    },
     /// Пересобирать PDF при изменении файлов
     Watch {
         /// Исходник документа
@@ -256,6 +270,32 @@ fn run(command: Command) -> Result<()> {
             print!("{}", rgost::typst_markup(&input).into_diagnostic()?);
             Ok(())
         }
+        Command::Edit {
+            input,
+            port,
+            no_open,
+            engine,
+        } => tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .into_diagnostic()?
+            .block_on(async {
+                let editor = rgost_edit::Editor::start(rgost_edit::EditOptions {
+                    path: input,
+                    port,
+                    engine,
+                })
+                .await
+                .into_diagnostic()?;
+                let url = format!("http://{}/", editor.addr());
+                eprintln!("редактор: {url} (Ctrl+C — выход)");
+                if !no_open {
+                    if let Err(err) = rgost_edit::open_browser(&url) {
+                        eprintln!("не удалось открыть браузер: {err}");
+                    }
+                }
+                editor.run().await.into_diagnostic()
+            }),
         Command::Watch { input, output } => watch::watch(&input, output.as_deref()),
         Command::DumpIr { input } => {
             println!("{}", rgost::dump_ir(&input).into_diagnostic()?);

@@ -42,8 +42,9 @@ pub enum RenderError {
     },
 }
 
-/// Свёрстанный документ.
-pub trait Paged {
+/// Свёрстанный документ. `Send + Sync`: редактор держит его между задачами
+/// tokio и рисует страницы из разных потоков.
+pub trait Paged: Send + Sync {
     /// Число страниц.
     fn page_count(&self) -> usize;
 

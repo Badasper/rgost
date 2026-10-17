@@ -13,10 +13,11 @@ path = "src/main.rs"
 [dependencies]
 rgost.workspace = true
 rgost-mcp.workspace = true
+rgost-edit.workspace = true
 clap.workspace = true
 miette.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 notify-debouncer-mini = "0.7"
 
 [lints]

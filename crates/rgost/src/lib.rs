@@ -16,7 +16,8 @@ pub use rgost_core::output::RenderError;
 pub use rgost_core::{Mm, Profile, ProfileError, Pt};
 
 use rgost_core::ir::Document;
-use rgost_core::output::{Paged, Renderer};
+pub use rgost_core::output::Paged;
+use rgost_core::output::Renderer;
 use rgost_layout::NativeRenderer;
 use rgost_render::TypstRenderer;
 
@@ -124,14 +125,22 @@ fn with_document<T>(
     f: impl FnOnce(&str, Document<'_>, Vec<Diagnostic>) -> Result<T>,
 ) -> Result<T> {
     let src = read(input)?;
-    let mut parsed = rgost_parse::parse(&src);
+    with_source(&src, f)
+}
+
+/// То же для текста, которого ещё нет на диске (редактор).
+fn with_source<T>(
+    src: &str,
+    f: impl FnOnce(&str, Document<'_>, Vec<Diagnostic>) -> Result<T>,
+) -> Result<T> {
+    let mut parsed = rgost_parse::parse(src);
     let numbering = rgost_core::numbering::number(&mut parsed.document, &Profile::default());
     parsed.diagnostics.extend(numbering);
     parsed
         .diagnostics
-        .extend(rgost_lint::lint(&parsed.document, &src));
-    let diags = apply_allows(&src, &parsed.document, &parsed.allows, parsed.diagnostics);
-    f(&src, parsed.document, diags)
+        .extend(rgost_lint::lint(&parsed.document, src));
+    let diags = apply_allows(src, &parsed.document, &parsed.allows, parsed.diagnostics);
+    f(src, parsed.document, diags)
 }
 
 /// Убирает диагностики, отключённые в метаданных (`[lint] allow`) или
@@ -343,6 +352,12 @@ impl CheckReport {
 
     /// Отчёт в JSON — для CI и редакторов (FR-10).
     pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(&self.json_value())
+            .expect("JSON из json! всегда сериализуется")
+    }
+
+    /// Отчёт как значение JSON: `{errors, warnings, diagnostics: [...]}`.
+    pub fn json_value(&self) -> serde_json::Value {
         let index = LineIndex::new(&self.source);
         let items: Vec<serde_json::Value> = self
             .diagnostics
@@ -372,7 +387,7 @@ impl CheckReport {
             "warnings": self.warnings(),
             "diagnostics": items,
         });
-        serde_json::to_string_pretty(&report).expect("JSON из json! всегда сериализуется")
+        report
     }
 }
 
@@ -383,6 +398,33 @@ pub fn check(input: &Path) -> Result<CheckReport> {
             path: input.to_owned(),
             source: src.to_owned(),
             diagnostics,
+        })
+    })
+}
+
+/// Свёрстанный текст, которого может ещё не быть на диске, и его проверка.
+pub struct Preview {
+    /// Страницы.
+    pub paged: Box<dyn Paged>,
+    /// Замечания `check` и вёрстки.
+    pub report: CheckReport,
+}
+
+/// Верстает и проверяет текст документа в памяти — для редактора.
+/// `input` — путь файла: от него считаются пути к изображениям и в сообщениях.
+/// Ошибки в документе сборку не останавливают: редактор показывает их рядом.
+pub fn preview(input: &Path, src: &str, engine: Engine) -> Result<Preview> {
+    with_source(src, |src, doc, mut diagnostics| {
+        let paged = render(engine, &doc, input)?;
+        diagnostics.extend(paged.diagnostics().iter().cloned());
+        diagnostics.sort_by_key(|d| (d.span.start, d.code));
+        Ok(Preview {
+            paged,
+            report: CheckReport {
+                path: input.to_owned(),
+                source: src.to_owned(),
+                diagnostics,
+            },
         })
     })
 }

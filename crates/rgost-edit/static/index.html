@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rgost — редактор</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --panel: #ffffff; --text: #1d1d1b; --muted: #6b6b66;
+    --line: #e2e1dc; --accent: #2457c5; --err: #c8312b; --warn: #b7791f;
+    --sheet-bg: #d9d8d3; --gutter: #f0efeb; --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1b1b1a; --panel: #232322; --text: #ecebe6; --muted: #9a9993;
+      --line: #383836; --accent: #7aa2ff; --err: #ff6b62; --warn: #e3b04b;
+      --sheet-bg: #121211; --gutter: #2a2a28;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  body { display: grid; grid-template-rows: auto auto 1fr; grid-template-columns: minmax(0, 1fr); }
+  header { display: flex; align-items: center; gap: 16px; padding: 8px 14px;
+    border-bottom: 1px solid var(--line); background: var(--panel); }
+  /* min-width: 0 — иначе длинный путь не сжимается и растягивает страницу */
+  header .path { font-family: var(--mono); font-size: 13px; overflow: hidden; min-width: 0;
+    text-overflow: ellipsis; white-space: nowrap; flex: 1; direction: rtl; text-align: left; }
+  header .state { color: var(--muted); font-size: 13px; white-space: nowrap; }
+  header .state.dirty { color: var(--warn); }
+  .count { font-size: 13px; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--line); }
+  .count.err { color: var(--err); } .count.warn { color: var(--warn); }
+  button { font: inherit; padding: 4px 12px; border-radius: 6px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--text); cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  .banner { display: none; padding: 8px 14px; border-bottom: 1px solid var(--line); gap: 12px; align-items: center; }
+  .banner.show { display: flex; }
+  .banner.error { background: color-mix(in srgb, var(--err) 12%, var(--panel)); }
+  .banner.conflict { background: color-mix(in srgb, var(--warn) 15%, var(--panel)); }
+  .banner pre { margin: 0; white-space: pre-wrap; font-family: var(--mono); font-size: 12px; flex: 1; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 0; }
+  .source { display: grid; grid-template-rows: 1fr auto; min-height: 0; border-right: 1px solid var(--line); }
+  .editor { display: flex; min-height: 0; background: var(--panel); }
+  .gutter { width: 56px; overflow: hidden; background: var(--gutter); color: var(--muted);
+    font: 13px/20px var(--mono); text-align: right; user-select: none; }
+  .gutter div { padding-right: 10px; height: 20px; position: relative; }
+  .gutter div.err::before, .gutter div.warn::before { content: ""; position: absolute; left: 6px; top: 6px;
+    width: 8px; height: 8px; border-radius: 50%; }
+  .gutter div.err::before { background: var(--err); }
+  .gutter div.warn::before { background: var(--warn); }
+  textarea { flex: 1; border: 0; outline: 0; resize: none; padding: 0 12px; background: transparent;
+    color: var(--text); font: 13px/20px var(--mono); white-space: pre; overflow: auto; tab-size: 4; }
+  .diags { max-height: 32vh; overflow: auto; border-top: 1px solid var(--line); background: var(--panel); }
+  .diags:empty::after { content: "Замечаний нет"; display: block; padding: 8px 14px; color: var(--muted); }
+  .diag { display: grid; grid-template-columns: 64px 1fr; gap: 8px; padding: 6px 14px;
+    border-bottom: 1px solid var(--line); cursor: pointer; }
+  .diag:hover { background: var(--gutter); }
+  .diag .where { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .diag .msg::before { content: "● "; }
+  .diag.error .msg::before { color: var(--err); } .diag.warning .msg::before { color: var(--warn); }
+  .diag .meta { color: var(--muted); font-size: 12px; }
+  .pages { overflow: auto; background: var(--sheet-bg); padding: 20px; display: flex;
+    flex-direction: column; align-items: center; gap: 20px; }
+  .pages img { width: min(100%, 820px); aspect-ratio: 210 / 297; background: #fff;
+    box-shadow: 0 1px 4px rgb(0 0 0 / 0.25); display: block; }
+  .pages .label { color: var(--muted); font-size: 12px; margin-top: -14px; }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; } .pages { display: none; } }
+</style>
+</head>
+<body>
+<header>
+  <span class="path" id="path">…</span>
+  <span class="count err" id="errors" title="Ошибки">0</span>
+  <span class="count warn" id="warnings" title="Предупреждения">0</span>
+  <span class="state" id="state">соединение…</span>
+  <button id="save" title="Cmd/Ctrl+S">Сохранить</button>
+</header>
+<div>
+  <div class="banner error" id="failed"><pre id="failed-text"></pre></div>
+  <div class="banner conflict" id="conflict">
+    <span style="flex:1">Файл изменён на диске, а здесь есть несохранённые правки.</span>
+    <button id="take-disk">Взять с диска</button>
+    <button id="keep-mine">Оставить мои</button>
+  </div>
+</div>
+<main>
+  <section class="source">
+    <div class="editor">
+      <div class="gutter" id="gutter"></div>
+      <textarea id="text" spellcheck="false" autocomplete="off" wrap="off"></textarea>
+    </div>
+    <div class="diags" id="diags"></div>
+  </section>
+  <section class="pages" id="pages"></section>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const text = $("text"), gutter = $("gutter"), pagesEl = $("pages");
+const LINE = 20;          // высота строки редактора, px
+const DEBOUNCE = 300;     // пауза ввода перед пересборкой, мс
+
+let socket = null, dirty = false, timer = null, revision = 0, lastReport = null;
+
+function setState(msg, isDirty) {
+  dirty = isDirty;
+  $("state").textContent = msg;
+  $("state").classList.toggle("dirty", isDirty);
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+// Номера строк и метки замечаний.
+function renderGutter() {
+  const lines = text.value.split("\n").length;
+  const marks = new Map();
+  for (const d of lastReport?.diagnostics ?? []) {
+    if (marks.get(d.line) !== "err") marks.set(d.line, d.severity === "error" ? "err" : "warn");
+  }
+  let html = "";
+  for (let i = 1; i <= lines; i++) {
+    const m = marks.get(i);
+    html += m ? `<div class="${m}">${i}</div>` : `<div>${i}</div>`;
+  }
+  gutter.innerHTML = html;
+  gutter.scrollTop = text.scrollTop;
+}
+text.addEventListener("scroll", () => { gutter.scrollTop = text.scrollTop; });
+
+function renderDiagnostics(report) {
+  lastReport = report;
+  $("errors").textContent = report.errors;
+  $("warnings").textContent = report.warnings;
+  $("diags").innerHTML = report.diagnostics.map((d, i) => `
+    <div class="diag ${d.severity}" data-i="${i}">
+      <span class="where">${d.line}:${d.column}</span>
+      <span><span class="msg">${escapeHtml(d.message)}</span><br>
+      <span class="meta">${escapeHtml(d.code)}${d.clause ? " · " + escapeHtml(d.clause) : ""}${d.note ? " — " + escapeHtml(d.note) : ""}</span></span>
+    </div>`).join("");
+  renderGutter();
+}
+
+// Переход к строке: выделить её и прокрутить так, чтобы была видна.
+function goToLine(line, column) {
+  const lines = text.value.split("\n");
+  let start = 0;
+  for (let i = 0; i < line - 1 && i < lines.length; i++) start += lines[i].length + 1;
+  const end = start + (lines[line - 1]?.length ?? 0);
+  text.focus();
+  text.setSelectionRange(start + Math.max(0, (column || 1) - 1), end);
+  text.scrollTop = Math.max(0, (line - 1) * LINE - text.clientHeight / 3);
+}
+$("diags").addEventListener("click", (e) => {
+  const row = e.target.closest(".diag");
+  if (!row) return;
+  const d = lastReport.diagnostics[Number(row.dataset.i)];
+  goToLine(d.line, d.column);
+});
+
+// Страницы: картинка подменяется только после загрузки новой — без мигания.
+const visible = new Set();
+const observer = new IntersectionObserver((entries) => {
+  for (const e of entries) {
+    const n = Number(e.target.dataset.page);
+    if (e.isIntersecting) { visible.add(n); load(e.target); } else visible.delete(n);
+  }
+}, { root: pagesEl, rootMargin: "1200px 0px" });
+
+function load(img) {
+  const want = `/page/${revision}/${img.dataset.page}.png`;
+  if (img.dataset.loaded === want) return;
+  const next = new Image();
+  next.src = want;
+  next.decode().then(() => { img.src = want; img.dataset.loaded = want; }).catch(() => {});
+}
+
+function renderPages(count) {
+  const imgs = pagesEl.querySelectorAll("img");
+  for (let i = imgs.length; i < count; i++) {
+    const img = document.createElement("img");
+    img.dataset.page = i + 1;
+    img.alt = `Страница ${i + 1}`;
+    const label = document.createElement("div");
+    label.className = "label";
+    label.textContent = i + 1;
+    pagesEl.append(img, label);
+    observer.observe(img);
+  }
+  for (let i = imgs.length - 1; i >= count; i--) {
+    observer.unobserve(imgs[i]);
+    imgs[i].nextElementSibling?.remove();
+    imgs[i].remove();
+  }
+  for (const img of pagesEl.querySelectorAll("img")) {
+    if (visible.has(Number(img.dataset.page))) load(img);
+  }
+}
+
+function send(msg) {
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg));
+}
+
+text.addEventListener("input", () => {
+  setState("изменено", true);
+  renderGutter();
+  clearTimeout(timer);
+  timer = setTimeout(() => send({ type: "edit", text: text.value }), DEBOUNCE);
+});
+
+function save() { clearTimeout(timer); send({ type: "edit", text: text.value }); send({ type: "save" }); }
+$("save").addEventListener("click", save);
+document.addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") { e.preventDefault(); save(); }
+});
+$("take-disk").addEventListener("click", () => { send({ type: "reload" }); $("conflict").classList.remove("show"); });
+$("keep-mine").addEventListener("click", () => $("conflict").classList.remove("show"));
+
+function setText(value) {
+  const { selectionStart, selectionEnd, scrollTop } = text;
+  text.value = value;
+  text.setSelectionRange(selectionStart, selectionEnd);
+  text.scrollTop = scrollTop;
+  renderGutter();
+}
+
+function handle(msg) {
+  switch (msg.type) {
+    case "loaded":
+      // Метка LRM: в поле с direction: rtl (обрезка пути слева) иначе «/» уезжает в конец.
+      $("path").textContent = "\u200E" + msg.path;
+      $("path").title = msg.path;
+      document.title = `${msg.path.split("/").pop()} — rgost`;
+      setText(msg.text);
+      setState(msg.dirty ? "изменено" : "сохранено", msg.dirty);
+      break;
+    case "rendered":
+      revision = msg.revision;
+      $("failed").classList.remove("show");
+      renderDiagnostics(msg.report);
+      renderPages(msg.pages);
+      if (!dirty) setState(`сохранено · ${msg.pages} стр. · ${msg.elapsed_ms} мс`, false);
+      else setState(`изменено · ${msg.pages} стр. · ${msg.elapsed_ms} мс`, true);
+      break;
+    case "failed":
+      $("failed-text").textContent = msg.message;
+      $("failed").classList.add("show");
+      break;
+    case "saved":
+      setState("сохранено", false);
+      break;
+    case "external":
+      setText(msg.text);
+      setState("обновлено с диска", false);
+      break;
+    case "conflict":
+      $("conflict").classList.add("show");
+      break;
+    case "error":
+      $("failed-text").textContent = msg.message;
+      $("failed").classList.add("show");
+      break;
+  }
+}
+
+function connect() {
+  socket = new WebSocket(`ws://${location.host}/ws`);
+  socket.onmessage = (e) => handle(JSON.parse(e.data));
+  socket.onclose = () => { setState("нет связи с rgost — переподключаюсь…", dirty); setTimeout(connect, 1000); };
+}
+connect();
+</script>
+</body>
+</html>

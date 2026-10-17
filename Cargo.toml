@@ -11,6 +11,7 @@ license = "MIT OR Apache-2.0"
 [workspace.dependencies]
 rgost = { path = "crates/rgost" }
 rgost-mcp = { path = "crates/rgost-mcp" }
+rgost-edit = { path = "crates/rgost-edit" }
 rgost-core = { path = "crates/rgost-core" }
 rgost-fonts = { path = "crates/rgost-fonts" }
 rgost-layout = { path = "crates/rgost-layout" }
