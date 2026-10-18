@@ -15,6 +15,23 @@ use rgost::{Anchor, CheckReport, Engine, Severity};
 use crate::model::{DiskChange, Doc, anchor_rect, block_chars, char_to_byte, line_char_range};
 use crate::worker::{Event, Job, PPI, Worker};
 
+/// Кнопка панели форматирования.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Format {
+    Inline(rgost::format::Inline),
+    Heading(u8),
+    List(rgost::format::ListKind),
+    Shift { deeper: bool },
+}
+
+/// Уровни заголовка в списке панели: уровень и подпись.
+const HEADINGS: [(u8, &str); 4] = [
+    (0, "Обычный текст"),
+    (1, "Раздел"),
+    (2, "Подраздел"),
+    (3, "Пункт"),
+];
+
 /// Пауза ввода перед пересборкой.
 const DEBOUNCE: Duration = Duration::from_millis(300);
 
@@ -332,7 +349,139 @@ impl App {
         });
     }
 
+    /// Выделение в исходнике (символы) — для кнопок форматирования.
+    fn selection(&self, ctx: &egui::Context) -> (usize, usize) {
+        let end = self.doc.text.chars().count();
+        egui::TextEdit::load_state(ctx, Id::unique(TEXT_ID))
+            .and_then(|s| s.cursor.char_range())
+            .map(|r| {
+                let (a, b) = (r.primary.index.0, r.secondary.index.0);
+                (a.min(b).min(end), a.max(b).min(end))
+            })
+            .unwrap_or((end, end))
+    }
+
+    /// Применяет кнопку панели к выделению и возвращает фокус в текст.
+    fn format(&mut self, ctx: &egui::Context, action: Format) {
+        use rgost::format;
+        let selection = self.selection(ctx);
+        let text = &self.doc.text;
+        let edited = match action {
+            Format::Inline(style) => format::toggle_inline(text, selection, style),
+            Format::Heading(level) => format::set_heading(text, selection, level),
+            Format::List(kind) => format::toggle_list(text, selection, kind),
+            Format::Shift { deeper } => format::shift_list(text, selection, deeper),
+        };
+        if edited.text != self.doc.text {
+            self.doc.text = edited.text;
+            self.pending_since = Some(Instant::now());
+        }
+        self.goto = Some(edited.selection);
+    }
+
+    /// Панель форматирования над исходником.
+    fn toolbar(&mut self, ui: &mut egui::Ui) {
+        use rgost::format::{Inline, ListKind};
+        let mut action = None;
+        let cursor = self.selection(ui.ctx()).0;
+        let level = rgost::format::heading_at(&self.doc.text, cursor);
+        ui.add_enabled_ui(self.doc.path.is_some(), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let current = HEADINGS
+                    .iter()
+                    .find(|(l, _)| *l == level)
+                    .map_or("Заголовок", |(_, name)| name);
+                egui::ComboBox::from_id_salt("heading-level")
+                    .selected_text(current)
+                    .width(130.0)
+                    .show_ui(ui, |ui| {
+                        for (l, name) in HEADINGS {
+                            if ui.selectable_label(l == level, name).clicked() {
+                                action = Some(Format::Heading(l));
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text("Уровень заголовка строки: раздел #, подраздел ##, пункт ###");
+                ui.separator();
+                let buttons = [
+                    (
+                        RichText::new("Ж").strong(),
+                        "Полужирный",
+                        Some("B"),
+                        Inline::Bold,
+                    ),
+                    (
+                        RichText::new("К").italics(),
+                        "Курсив",
+                        Some("I"),
+                        Inline::Italic,
+                    ),
+                    (RichText::new("x₂"), "Нижний индекс: ~x~", None, Inline::Sub),
+                    (
+                        RichText::new("x²"),
+                        "Верхний индекс: ^x^",
+                        None,
+                        Inline::Sup,
+                    ),
+                ];
+                for (label, hint, key, style) in buttons {
+                    let hint = match key {
+                        Some(k) => format!("{hint}   {}", shortcut(k)),
+                        None => hint.to_owned(),
+                    };
+                    if ui.button(label).on_hover_text(hint).clicked() {
+                        action = Some(Format::Inline(style));
+                    }
+                }
+                ui.separator();
+                if ui
+                    .button("• Список")
+                    .on_hover_text("Маркированный список (в документе — тире)")
+                    .clicked()
+                {
+                    action = Some(Format::List(ListKind::Bullet));
+                }
+                if ui
+                    .button("1. Список")
+                    .on_hover_text("Нумерованный список (в документе — а), б), …)")
+                    .clicked()
+                {
+                    action = Some(Format::List(ListKind::Numbered));
+                }
+                if ui
+                    .button("Выше")
+                    .on_hover_text("Пункт списка на уровень выше")
+                    .clicked()
+                {
+                    action = Some(Format::Shift { deeper: false });
+                }
+                if ui
+                    .button("Глубже")
+                    .on_hover_text("Пункт списка на уровень глубже")
+                    .clicked()
+                {
+                    action = Some(Format::Shift { deeper: true });
+                }
+            });
+        });
+        if let Some(action) = action {
+            self.format(ui.ctx(), action);
+        }
+    }
+
     fn shortcuts(&mut self, ctx: &egui::Context) {
+        use rgost::format::Inline;
+        let bold = KeyboardShortcut::new(Modifiers::COMMAND, Key::B);
+        let italic = KeyboardShortcut::new(Modifiers::COMMAND, Key::I);
+        if self.doc.path.is_some() {
+            if ctx.input_mut(|i| i.consume_shortcut(&bold)) {
+                self.format(ctx, Format::Inline(Inline::Bold));
+            }
+            if ctx.input_mut(|i| i.consume_shortcut(&italic)) {
+                self.format(ctx, Format::Inline(Inline::Italic));
+            }
+        }
         let save = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
         let open = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
         if ctx.input_mut(|i| i.consume_shortcut(&save)) {
@@ -746,7 +895,11 @@ impl eframe::App for App {
                     .resizable(true)
                     .default_size(140.0)
                     .show(ui, |ui| self.diagnostics(ui));
-                egui::CentralPanel::default().show(ui, |ui| self.source(ui));
+                egui::CentralPanel::default().show(ui, |ui| {
+                    self.toolbar(ui);
+                    ui.separator();
+                    self.source(ui);
+                });
             });
         egui::CentralPanel::default()
             .frame(
