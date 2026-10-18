@@ -137,8 +137,9 @@ impl App {
             .ok()
             .and_then(|n| n.parse::<usize>().ok())
             .and_then(|n| n.checked_sub(1));
-        // На снимке видно только главное окно — окно проблем встраиваем в него.
-        if app.screenshot.is_some() {
+        // На снимке видно только главное окно — окно проблем встраиваем в него
+        // (RGOST_DESKTOP_EMBED=0 — оставить отдельным, как у пользователя).
+        if app.screenshot.is_some() && std::env::var("RGOST_DESKTOP_EMBED").as_deref() != Ok("0") {
             cc.egui_ctx.set_embed_viewports(true);
         }
         app.pending_click = std::env::var("RGOST_DESKTOP_CLICK").ok().and_then(|v| {
@@ -248,9 +249,6 @@ impl App {
                     self.status = format!("{pages} стр. · {elapsed_ms} мс");
                     self.report = Some(report);
                     self.failed = None;
-                    if let Some(i) = self.pending_problem.take() {
-                        self.problem_action(ctx, Problem::Jump(i));
-                    }
                 }
                 Event::Page {
                     revision,
@@ -358,7 +356,11 @@ impl App {
             ctx.request_repaint_after(Duration::from_millis(200));
             return;
         }
-        if started.elapsed() < Duration::from_millis(1500) {
+        let wait = std::env::var("RGOST_DESKTOP_WAIT_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1500);
+        if started.elapsed() < Duration::from_millis(wait) {
             ctx.request_repaint_after(Duration::from_millis(200));
             return;
         }
@@ -623,7 +625,8 @@ impl App {
             return;
         }
         let index = rgost::LineIndex::new(&report.source);
-        let mut action = None;
+        // Отладка: «щелчок» по проблеме из этого же окна — путь как у мыши.
+        let mut action = self.pending_problem.take().map(Problem::Jump);
         egui::ScrollArea::vertical()
             .id_salt("problems")
             .auto_shrink(false)
@@ -690,7 +693,11 @@ impl App {
                     // Замечание ко всему документу — к метаданным в начале.
                     None => line_char_range(&self.doc.text, 1),
                 });
+                // Щелчок пришёл из окна проблем: главное окно само не
+                // перерисуется, пока над ним нет событий, — будим его и
+                // переводим фокус ОС, а фокус ввода ставит `goto` в его кадре.
                 ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Focus);
+                ctx.request_repaint_of(egui::ViewportId::ROOT);
             }
             Problem::MuteHere(i) => {
                 let Some(d) = report.diagnostics.get(i) else {
