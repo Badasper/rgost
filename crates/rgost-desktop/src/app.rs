@@ -187,10 +187,15 @@ impl App {
                     self.anchors = anchors;
                     // После пересборки блок мог сдвинуться — подсветка следует
                     // за ним, но страницы не прыгают, пока курсор в том же блоке.
+                    let had_focus = self.focus.is_some();
                     self.focus = self
                         .cursor
                         .and_then(|c| rgost::anchor_at(&self.anchors, c))
                         .copied();
+                    // Курсор встал раньше, чем пришла вёрстка, — показать его блок.
+                    if !had_focus && self.focus.is_some() {
+                        self.scroll_to_focus = true;
+                    }
                     if let Some((page, y)) = self.pending_click.take() {
                         self.select_on_page(page, y);
                         // Настоящий щелчок — по видимой странице; отладочный — нет.
@@ -483,27 +488,16 @@ impl App {
             .show(ui, |ui| {
                 ui.horizontal_top(|ui| {
                     let lines = self.doc.text.split('\n').count();
-                    let mut numbers = egui::text::LayoutJob::default();
+                    // Номера — по строкам файла, а не по рядам на экране: длинная
+                    // строка переносится, и у продолжения номера нет.
                     let font = egui::TextStyle::Monospace.resolve(ui.style());
-                    for n in 1..=lines {
-                        let color = match marks.get(&n) {
-                            Some(Severity::Error) => err_color(ui),
-                            Some(Severity::Warning) => warn_color(ui),
-                            None => ui.visuals().weak_text_color(),
-                        };
-                        let mark = if marks.contains_key(&n) { "• " } else { "  " };
-                        numbers.append(
-                            &format!("{mark}{n:>4}\n"),
-                            0.0,
-                            egui::TextFormat::simple(font.clone(), color),
-                        );
-                    }
-                    // Отступ сверху как у TextEdit, чтобы номера стояли против строк.
-                    ui.add_space(0.0);
-                    ui.vertical(|ui| {
-                        ui.add_space(ui.spacing().button_padding.y);
-                        ui.label(numbers);
-                    });
+                    let gutter_width = ui
+                        .painter()
+                        .layout_no_wrap("• 0000 ".into(), font.clone(), Color32::WHITE)
+                        .size()
+                        .x;
+                    let (gutter, _) =
+                        ui.allocate_exact_size(egui::vec2(gutter_width, 0.0), egui::Sense::hover());
                     let output = egui::TextEdit::multiline(&mut self.doc.text)
                         .id(id)
                         .code_editor()
@@ -511,6 +505,31 @@ impl App {
                         .desired_rows(lines.max(30))
                         .frame(egui::Frame::NONE)
                         .show(ui);
+                    let mut line = 1;
+                    let mut starts_line = true;
+                    for row in &output.galley.rows {
+                        if starts_line {
+                            let color = match marks.get(&line) {
+                                Some(Severity::Error) => err_color(ui),
+                                Some(Severity::Warning) => warn_color(ui),
+                                None => ui.visuals().weak_text_color(),
+                            };
+                            let mark = if marks.contains_key(&line) {
+                                "• "
+                            } else {
+                                ""
+                            };
+                            ui.painter().text(
+                                egui::pos2(gutter.right() - 6.0, output.galley_pos.y + row.pos.y),
+                                egui::Align2::RIGHT_TOP,
+                                format!("{mark}{line}"),
+                                font.clone(),
+                                color,
+                            );
+                            line += 1;
+                        }
+                        starts_line = row.ends_with_newline;
+                    }
                     if output.response.changed() {
                         self.pending_since = Some(Instant::now());
                     }

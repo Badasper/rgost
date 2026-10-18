@@ -17,6 +17,7 @@ pub use rgost_core::output::{Anchor, Paged, RenderError, Renderer};
 use typst::WorldExt;
 use typst::diag::SourceDiagnostic;
 use typst::foundations::{Datetime, Smart};
+use typst::layout::Transform;
 use typst::syntax::DiagSpanKind;
 use typst_layout::PagedDocument;
 
@@ -232,30 +233,100 @@ fn anchors(document: &PagedDocument, area: &TextArea) -> Vec<Anchor> {
         found.retain(|(o, ..)| *o != offset);
         found.push((offset, pos.page.get(), pos.point.y.to_pt() as f32));
     }
-    found.sort_by(|a, b| {
+    // Точка метки — верх строки у абзаца, но базовая линия внутри заголовка;
+    // поэтому полоса подгоняется к настоящим строкам и картинкам листа.
+    let ink: Vec<Vec<Ink>> = document
+        .pages()
+        .iter()
+        .map(|page| {
+            let mut boxes = Vec::new();
+            collect_ink(&page.frame, Transform::identity(), area, &mut boxes);
+            boxes
+        })
+        .collect();
+    let page_ink = |page: usize| ink.get(page - 1).map(Vec::as_slice).unwrap_or(&[]);
+    let mut placed: Vec<(usize, usize, f32)> = found
+        .into_iter()
+        .map(|(offset, page, y)| (offset, page, line_top(page_ink(page), y)))
+        .collect();
+    placed.sort_by(|a, b| {
         (a.1, a.2)
             .partial_cmp(&(b.1, b.2))
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    // Строка начинается чуть выше точки метки: она стоит на линии строки.
-    const LEAD: f32 = 3.0;
-    (0..found.len())
+    const PAD: f32 = 2.0;
+    (0..placed.len())
         .map(|i| {
-            let (offset, page, y) = found[i];
-            let bottom = found
+            let (offset, page, top) = placed[i];
+            let next = placed
                 .get(i + 1)
-                .filter(|next| next.1 == page && next.2 > y)
-                .map_or(area.bottom, |next| next.2 - LEAD);
+                .filter(|next| next.1 == page && next.2 > top)
+                .map_or(area.bottom, |next| next.2);
+            // Низ — последняя строка до следующего блока; пустое место под
+            // заголовком в подсветку не входит.
+            let bottom = page_ink(page)
+                .iter()
+                .filter(|b| b.top >= top - 0.5 && b.bottom <= next + 0.5)
+                .map(|b| b.bottom)
+                .fold(None, |acc: Option<f32>, b| {
+                    Some(acc.map_or(b, |a| a.max(b)))
+                })
+                .unwrap_or(next - PAD);
             Anchor {
                 offset,
                 page,
-                top: y - LEAD,
-                bottom: bottom.max(y + LEAD),
+                top: top - PAD,
+                bottom: (bottom + PAD).max(top + PAD),
                 left: area.left,
                 right: area.right,
             }
         })
         .collect()
+}
+
+/// Прямоугольник строки текста или картинки на листе, пункты по вертикали.
+#[derive(Debug, Clone, Copy)]
+struct Ink {
+    top: f32,
+    bottom: f32,
+}
+
+/// Строки и картинки внутри поля набора (без основной надписи и граф на
+/// поле подшивки).
+fn collect_ink(frame: &typst::layout::Frame, ts: Transform, area: &TextArea, out: &mut Vec<Ink>) {
+    use typst::layout::{FrameItem, Point};
+    for (pos, item) in frame.items() {
+        let at = |dy: typst::layout::Abs| Point::new(pos.x, pos.y + dy).transform(ts);
+        let (top, bottom) = match item {
+            FrameItem::Group(group) => {
+                let inner = ts
+                    .pre_concat(Transform::translate(pos.x, pos.y))
+                    .pre_concat(group.transform);
+                collect_ink(&group.frame, inner, area, out);
+                continue;
+            }
+            // Текст стоит на базовой линии: вверх — высота прописных, вниз — выносные.
+            FrameItem::Text(text) => (at(-text.size * 0.8), at(text.size * 0.25)),
+            FrameItem::Image(_, size, _) => (at(typst::layout::Abs::zero()), at(size.y)),
+            _ => continue,
+        };
+        let x = top.x.to_pt() as f32;
+        let (top, bottom) = (top.y.to_pt() as f32, bottom.y.to_pt() as f32);
+        if x >= area.left - 6.0 && x <= area.right && bottom <= area.bottom + 6.0 {
+            out.push(Ink { top, bottom });
+        }
+    }
+}
+
+/// Верх строки, в которой стоит точка метки `y`; если строки нет — точка.
+fn line_top(ink: &[Ink], y: f32) -> f32 {
+    ink.iter()
+        .filter(|b| b.top <= y + 4.0 && b.bottom >= y - 1.0)
+        .map(|b| b.top)
+        .fold(None, |acc: Option<f32>, t| {
+            Some(acc.map_or(t, |a| a.min(t)))
+        })
+        .unwrap_or(y)
 }
 
 impl Rendered {

@@ -131,6 +131,11 @@ fn anchors_locate_blocks_on_pages() {
     assert_eq!(page_of("Используемые порты"), 5);
     let a = rgost_core::output::anchor_at(anchors, src.find("## Состав данных").unwrap()).unwrap();
     assert!(a.top < 150.0, "заголовок раздела — вверху листа: {a:?}");
+    // Подсветка — по строке заголовка, без отбивки под ним (≈ одна строка 14 пт).
+    assert!(a.bottom - a.top < 30.0, "однострочный заголовок: {a:?}");
+    let p =
+        rgost_core::output::anchor_at(anchors, src.find("Используемые порты").unwrap()).unwrap();
+    assert!(p.bottom - p.top < 30.0, "однострочный абзац: {p:?}");
 }
 
 /// Ширина рисунка из атрибута доходит до шаблона, а высоту ограничивает

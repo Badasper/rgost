@@ -1104,6 +1104,9 @@ fn metadata(front: &[&Para], pkg: &Package, notes: &mut Notes) -> Meta {
         "ооо«",
         "ооо «",
     ];
+    // Полное название — чтобы не принять его строки за наименование документа,
+    // даже если в +++ пойдёт сокращение.
+    let mut org_full: Option<String> = None;
     // Строка с должностью («Директор ООО …») — это гриф, а не организация.
     let positions = [
         "директор",
@@ -1128,6 +1131,7 @@ fn metadata(front: &[&Para], pkg: &Package, notes: &mut Notes) -> Meta {
         {
             org = format!("{org} {next}");
         }
+        org_full = Some(org.clone());
         // В графу 9 основной надписи длинное название не влезает; сокращение
         // в скобках — «… РАДИОЭЛЕКТРОНИКИ (ТУСУР)» — и есть код организации.
         static ABBR: LazyLock<Regex> =
@@ -1152,7 +1156,7 @@ fn metadata(front: &[&Para], pkg: &Package, notes: &mut Notes) -> Meta {
         ]
         .iter()
         .any(|w| low.contains(w))
-            || meta.organization.as_deref().is_some_and(|o| o.contains(l))
+            || org_full.as_deref().is_some_and(|o| o.contains(l))
             || DESIGNATION.is_match(l)
             || person(l).is_some()
             || l.chars().filter(|c| c.is_alphabetic()).count() < 6

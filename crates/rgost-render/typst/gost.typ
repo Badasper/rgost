@@ -14,7 +14,12 @@
 #let cfg = state("rgost-profile", none)
 
 #let or-empty(value) = if value == none { [] } else { value }
-#let field(body, size: 9pt) = text(size: size, hyphenate: false, body)
+// Текст графы: без выравнивания по ширине и абзацного отступа основного
+// текста — иначе многострочное наименование растягивается по графе.
+#let field(body, size: 9pt) = {
+  set par(justify: false, first-line-indent: 0mm)
+  text(size: size, hyphenate: false, body)
+}
 #let change-headers = ([Изм.], [Лист], [№ докум.], [Подп.], [Дата])
 
 // Основные надписи и дополнительные графы — по ГОСТ Р 2.104-2023,
