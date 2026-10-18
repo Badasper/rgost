@@ -208,6 +208,26 @@ impl RgostServer {
         ))
     }
 
+    /// Экспортирует документ в .docx для Word и LibreOffice: путь к файлу и что
+    /// перенеслось упрощённо.
+    #[tool(name = "export_docx")]
+    async fn export_docx(
+        &self,
+        Parameters(p): Parameters<BuildParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let output = p.output.map(PathBuf::from);
+        Ok(respond(
+            rgost::export_docx(Path::new(&p.input), output.as_deref()),
+            |report| {
+                vec![ContentBlock::text(format!(
+                    "DOCX: {}\n{}",
+                    report.path.display(),
+                    report.diagnostics
+                ))]
+            },
+        ))
+    }
+
     /// Сгенерированная разметка Typst — чтобы отлаживать шаблон и генератор.
     #[tool(name = "typst_markup")]
     async fn typst_markup(

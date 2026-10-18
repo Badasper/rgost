@@ -8,7 +8,7 @@ use rgost_core::output::{Paged, RenderError, Renderer};
 use rgost_layout::NativeRenderer;
 
 fn demo() -> Box<dyn Paged> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/demo/document.md");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/reference/document.md");
     let src = std::fs::read_to_string(&path).unwrap();
     let mut parsed = rgost_parse::parse(&src);
     rgost_core::numbering::number(&mut parsed.document, &Profile::default());

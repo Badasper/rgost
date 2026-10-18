@@ -85,6 +85,14 @@ enum Command {
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
+    /// Экспортировать в .docx (Word, LibreOffice)
+    Export {
+        /// Исходник документа
+        input: PathBuf,
+        /// Куда записать .docx
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
     /// Сохранить страницу документа в PNG
     RenderPage {
         /// Исходник документа
@@ -260,6 +268,12 @@ fn run(command: Command) -> Result<()> {
                 report.pdf.display(),
                 report.pages
             );
+            Ok(())
+        }
+        Command::Export { input, output } => {
+            let report = rgost::export_docx(&input, output.as_deref()).into_diagnostic()?;
+            eprint!("{}", report.diagnostics);
+            eprintln!("готово: {}", report.path.display());
             Ok(())
         }
         Command::RenderPage {

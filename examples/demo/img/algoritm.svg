@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="440" height="470" viewBox="0 0 440 470" font-family="sans-serif" font-size="13">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M0 1 L10 5 L0 9" fill="none" stroke="#000" stroke-width="1.5"/>
+    </marker>
+  </defs>
+  <g fill="none" stroke="#000" stroke-width="1.5">
+    <rect x="140" y="10" width="140" height="34" rx="17"/>
+    <rect x="130" y="74" width="160" height="40"/>
+    <path d="M210 144 L300 184 L210 224 L120 184 Z"/>
+    <rect x="130" y="254" width="160" height="40"/>
+    <rect x="130" y="324" width="160" height="40"/>
+    <rect x="130" y="394" width="160" height="40"/>
+    <rect x="326" y="164" width="104" height="40"/>
+  </g>
+  <g fill="none" stroke="#000" stroke-width="1.2" marker-end="url(#a)">
+    <path d="M210 44 V74"/>
+    <path d="M210 114 V144"/>
+    <path d="M210 224 V254"/>
+    <path d="M300 184 H326"/>
+    <path d="M375 204 V274 H290"/>
+    <path d="M210 294 V324"/>
+    <path d="M210 364 V394"/>
+    <path d="M130 414 H40 V94 H130"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="210" y="32">Включение</text>
+    <text x="210" y="99">Опрос датчиков</text>
+    <text x="210" y="181">Значение</text>
+    <text x="210" y="197">в диапазоне?</text>
+    <text x="375" y="189">Признак сбоя</text>
+    <text x="210" y="279">Запись в архив</text>
+    <text x="210" y="349">Передача на сервер</text>
+    <text x="210" y="419">Сон 10 мин</text>
+    <text x="222" y="242">да</text>
+    <text x="308" y="177" font-size="12">нет</text>
+  </g>
+</svg>

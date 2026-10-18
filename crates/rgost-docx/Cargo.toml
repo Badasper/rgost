@@ -1,0 +1,23 @@
+[package]
+name = "rgost-docx"
+description = "rgost: экспорт и импорт .docx (Word, LibreOffice)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+rgost-core.workspace = true
+rgost-fonts.workspace = true
+resvg = { version = "0.47", default-features = false, features = ["text", "system-fonts"] }
+thiserror.workspace = true
+tiny-skia = "0.12"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+quick-xml = "0.38"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+rgost-parse.workspace = true
+
+[lints]
+workspace = true

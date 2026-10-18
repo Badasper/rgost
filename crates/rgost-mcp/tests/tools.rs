@@ -50,6 +50,7 @@ async fn lists_all_tools() {
             "build",
             "check",
             "dump_ir",
+            "export_docx",
             "init",
             "profile",
             "render_page",
@@ -107,7 +108,7 @@ async fn check_reports_in_text_and_json() {
 
     let demo = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../examples/demo/document.md"
+        "/../../tests/reference/document.md"
     );
     let result = call(&client, "check", json!({ "input": demo })).await;
     assert_eq!(
@@ -143,7 +144,7 @@ async fn dump_ir_numbers_demo_document() {
     let client = connect().await;
     let demo = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../examples/demo/document.md"
+        "/../../tests/reference/document.md"
     );
     let result = call(&client, "dump_ir", json!({ "input": demo })).await;
     assert_ne!(result.is_error, Some(true), "{}", text(&result));
@@ -162,7 +163,7 @@ async fn build_and_render_page_demo() {
     let client = connect().await;
     let demo = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../examples/demo/document.md"
+        "/../../tests/reference/document.md"
     );
     let out = std::env::temp_dir().join(format!("rgost-mcp-test-{}.pdf", std::process::id()));
 
@@ -217,7 +218,7 @@ async fn build_pdf_a_and_rejects_unknown_level() {
     let client = connect().await;
     let demo = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../examples/demo/document.md"
+        "/../../tests/reference/document.md"
     );
     let out = std::env::temp_dir().join(format!("rgost-mcp-pdfa-{}.pdf", std::process::id()));
 
@@ -245,7 +246,7 @@ async fn native_engine_renders_page() {
     let client = connect().await;
     let demo = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../examples/demo/document.md"
+        "/../../tests/reference/document.md"
     );
     let page = call(
         &client,

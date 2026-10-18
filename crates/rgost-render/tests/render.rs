@@ -20,7 +20,7 @@ fn with_doc<T>(path: &Path, f: impl FnOnce(&rgost_core::ir::Document<'_>) -> T) 
 
 #[test]
 fn demo_renders_to_pdf_and_png() {
-    let demo = manifest("../../examples/demo/document.md");
+    let demo = manifest("../../tests/reference/document.md");
     let rendered = with_doc(&demo, |doc| {
         TypstRenderer
             .render(doc, &Profile::default(), demo.parent().unwrap())
@@ -75,7 +75,7 @@ fn missing_image_is_a_warning_not_a_failure() {
 /// видно в diff и требует осознанного `cargo insta review`.
 #[test]
 fn demo_markup_snapshot() {
-    let demo = manifest("../../examples/demo/document.md");
+    let demo = manifest("../../tests/reference/document.md");
     let markup = with_doc(&demo, |doc| {
         codegen::generate(doc, &Profile::default(), demo.parent().unwrap(), 2026).markup
     });

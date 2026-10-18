@@ -93,6 +93,9 @@ pub enum Error {
     /// Ошибка вёрстки.
     #[error(transparent)]
     Render(#[from] RenderError),
+    /// Ошибка экспорта в .docx.
+    #[error(transparent)]
+    Docx(#[from] rgost_docx::ExportError),
     /// Файл профиля не разобрался.
     #[error("ошибка в профиле {path}")]
     Profile {
@@ -249,6 +252,41 @@ pub fn build(input: &Path, output: Option<&Path>, options: BuildOptions) -> Resu
             pages: rendered.page_count(),
             diagnostics: format_diagnostics(input, src, &diags),
             pdf_a,
+        })
+    })
+}
+
+/// Итог экспорта в .docx.
+#[derive(Debug, Clone)]
+pub struct ExportReport {
+    /// Куда записан файл.
+    pub path: PathBuf,
+    /// Что не перенеслось или перенеслось упрощённо, в виде `путь:строка:колонка: …`.
+    pub diagnostics: String,
+}
+
+/// Экспортирует документ в .docx для Word и LibreOffice (PRD, FR-35, 36).
+/// Ошибки `check` экспорт не останавливают: документ для правки, не для сдачи.
+pub fn export_docx(input: &Path, output: Option<&Path>) -> Result<ExportReport> {
+    with_document(input, |src, doc, _| {
+        let exported = rgost_docx::export(&doc, &Profile::default(), base_dir(input))?;
+        let path = output
+            .map(Path::to_owned)
+            .unwrap_or_else(|| input.with_extension("docx"));
+        std::fs::write(&path, &exported.bytes).map_err(|source| Error::Write {
+            path: path.clone(),
+            source,
+        })?;
+        // Общие замечания (например, про формулы) — по одному разу.
+        let mut seen = std::collections::HashSet::new();
+        let diags: Vec<_> = exported
+            .diagnostics
+            .into_iter()
+            .filter(|d| !d.message.starts_with("формулы") || seen.insert(d.message.clone()))
+            .collect();
+        Ok(ExportReport {
+            path,
+            diagnostics: format_diagnostics(input, src, &diags),
         })
     })
 }

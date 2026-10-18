@@ -11,6 +11,7 @@ rgost-core.workspace = true
 rgost-parse.workspace = true
 rgost-render.workspace = true
 rgost-layout.workspace = true
+rgost-docx.workspace = true
 rgost-lint.workspace = true
 serde.workspace = true
 serde_json.workspace = true

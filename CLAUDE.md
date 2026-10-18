@@ -18,6 +18,7 @@ Rust, поэтому код пишем идиоматично и без срез
 | `rgost-mcp` | MCP-сервер поверх фасада |
 | `rgost-edit` | `rgost edit`: редактор в браузере, axum + WebSocket (docs/editor.md) |
 | `rgost-desktop` | `rgost desktop`: окно на egui без браузера (docs/editor.md) |
+| `rgost-docx` | `rgost export`: .docx для Word и LibreOffice, WordprocessingML вручную |
 | `rgost-cli` | Бинарник `rgost` |
 
 Общий интерфейс движков — трейты `Renderer`/`Paged` в `crates/rgost-core/src/output.rs`.
@@ -26,7 +27,7 @@ Rust, поэтому код пишем идиоматично и без срез
 Вёрстка: шаблон `crates/rgost-render/typst/gost.typ` (вшит через `include_str!`), генератор
 разметки — `crates/rgost-render/src/codegen.rs`, перевод формул LaTeX → Typst —
 `crates/rgost-render/src/math.rs`. Шрифт PT Astra Serif (OFL) — `crates/rgost-fonts/fonts/`.
-Снимок разметки демо-документа — `crates/rgost-render/tests/snapshots/`.
+Снимок разметки эталона (`tests/reference`) — `crates/rgost-render/tests/snapshots/`.
 
 Числовые параметры стандарта живут только в `crates/rgost-core/profiles/gost-r-2.105-2019.toml`
 со ссылками на пункты ГОСТ. В коде их не дублируем.
@@ -45,14 +46,14 @@ Rust, поэтому код пишем идиоматично и без срез
 
 Как проверять изменение:
 1. `profile` — убедиться, что параметры профиля те, что ожидаются.
-2. `dump_ir` на `examples/demo/document.md` (в нём все поддерживаемые конструкции) — разбор,
-   нумерация, ссылки. Демо-документ должен разбираться без диагностик.
-3. `build` — PDF собирается, число страниц и предупреждения ожидаемые (демо — 6 стр., без
+2. `dump_ir` на `tests/reference/document.md` (эталон для тестов: в нём все поддерживаемые конструкции; `examples/demo` — витринный документ с рисунками) — разбор,
+   нумерация, ссылки. Эталон должен разбираться без диагностик.
+3. `build` — PDF собирается, число страниц и предупреждения ожидаемые (эталон — 6 стр., демо — 9 стр., без
    предупреждений).
 4. `render_page` (исходник `.md` + номер страницы; `ppi` 60–80 для общего вида, 150 для штампа) —
    посмотреть вёрстку глазами: рамка, основная надпись, отступы, подписи таблиц и рисунков.
    Если что-то не так — `typst_markup` покажет разметку, которую получил шаблон.
-5. `check` — диагностики правил ГОСТ; демо-документ должен давать «ошибок: 0, предупреждений: 0».
+5. `check` — диагностики правил ГОСТ; эталон и демо должны давать «ошибок: 0, предупреждений: 0».
    `rules` — список правил с кодами и пунктами стандарта.
 
 Без MCP то же самое: `rgost render-page <md> --page N -o p.png` и посмотреть PNG.
@@ -81,6 +82,13 @@ Rust, поэтому код пишем идиоматично и без срез
 Десктопная версия проверяется снимком окна: `RGOST_DESKTOP_SCREENSHOT=<scratchpad>/win.png
 rgost desktop <doc.md>` — окно само сохранит PNG и закроется (снимок экрана через macOS без
 разрешения на запись экрана окна не видит). Логика окна — в `model.rs` и `worker.rs` с тестами.
+
+## Экспорт в Word
+
+`rgost export doc.md -o doc.docx`. Проверка без Word: `textutil -convert txt -stdout doc.docx`
+(текст) и `qlmanage -t -s 1200 -o <dir> doc.docx` (миниатюра первой страницы через Quick Look —
+без колонтитулов). Рамку и основные надписи видно только в Word или LibreOffice. Тесты пакета —
+`crates/rgost-docx/tests/export.rs` (корректность каждого XML, ключевые части, воспроизводимость).
 
 ## Snapshot-тесты парсера
 
