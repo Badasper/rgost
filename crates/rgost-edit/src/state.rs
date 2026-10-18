@@ -8,6 +8,7 @@ use std::time::Instant;
 use rgost::{Engine, Paged};
 use tokio::sync::broadcast;
 
+use crate::anchors::block_anchors;
 use crate::protocol::ServerMsg;
 
 /// Разрешение PNG страниц в редакторе, пикселей на дюйм.
@@ -105,6 +106,7 @@ impl Shared {
             let msg = match result {
                 Ok(preview) => {
                     let pages = preview.paged.page_count();
+                    let anchors = block_anchors(&text, preview.paged.anchors());
                     inner.current = Some((revision, Arc::from(preview.paged)));
                     inner.pngs.clear();
                     ServerMsg::Rendered {
@@ -112,6 +114,8 @@ impl Shared {
                         pages,
                         report: preview.report.json_value(),
                         elapsed_ms,
+                        ppi: PPI,
+                        anchors,
                     }
                 }
                 Err(err) => ServerMsg::Failed {

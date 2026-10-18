@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::anchors::BlockAnchor;
+
 /// От браузера.
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -40,6 +42,11 @@ pub enum ServerMsg {
         report: serde_json::Value,
         /// Время сборки, мс.
         elapsed_ms: u128,
+        /// Разрешение PNG страниц, пикселей на дюйм: по нему пиксели картинки
+        /// переводятся в пункты якорей.
+        ppi: f32,
+        /// Где на страницах блоки исходника (FR-28); у движка без якорей пусто.
+        anchors: Vec<BlockAnchor>,
     },
     /// Ревизию свёрстать не удалось.
     Failed {

@@ -79,6 +79,23 @@ async fn edit_check_render_save() {
     assert_eq!(first["pages"], 1);
     assert_eq!(first["report"]["errors"], 0);
 
+    // Якоря блоков (FR-28): позиции — в единицах UTF-16, как в textarea.
+    let utf16: Vec<u16> = DOC.encode_utf16().collect();
+    let blocks: Vec<String> = first["anchors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| {
+            assert_eq!(a["page"], 1);
+            assert!(a["top"].as_f64() < a["bottom"].as_f64(), "{a}");
+            let at = |key: &str| a[key].as_u64().unwrap() as usize;
+            String::from_utf16(&utf16[at("start")..at("end")]).unwrap()
+        })
+        .collect();
+    assert!(blocks.contains(&"# Раздел".to_owned()), "{blocks:?}");
+    assert!(blocks.contains(&"Текст.".to_owned()), "{blocks:?}");
+    assert!(first["ppi"].as_f64().unwrap() > 0.0);
+
     // Правка с нарушением: точка в конце заголовка.
     let edited = DOC.replace("# Раздел", "# Раздел.");
     let msg = json!({ "type": "edit", "text": edited }).to_string();

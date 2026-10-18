@@ -1,5 +1,6 @@
 //! `rgost edit`: редактор с живым предпросмотром в браузере (PRD, 6.6; docs/editor.md).
 
+mod anchors;
 mod protocol;
 mod state;
 mod watch;
@@ -18,6 +19,7 @@ use axum::http::{StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 
+pub use anchors::BlockAnchor;
 pub use protocol::{ClientMsg, ServerMsg};
 use state::Shared;
 

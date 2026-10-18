@@ -61,8 +61,12 @@
   .diag .meta { color: var(--muted); font-size: 12px; }
   .pages { overflow: auto; background: var(--sheet-bg); padding: 20px; display: flex;
     flex-direction: column; align-items: center; gap: 20px; }
-  .pages img { width: min(100%, 820px); aspect-ratio: 210 / 297; background: #fff;
-    box-shadow: 0 1px 4px rgb(0 0 0 / 0.25); display: block; }
+  .sheet { position: relative; width: min(100%, 820px); }
+  .pages img { width: 100%; aspect-ratio: 210 / 297; background: #fff;
+    box-shadow: 0 1px 4px rgb(0 0 0 / 0.25); display: block; cursor: pointer; }
+  /* Блок под курсором исходника (FR-28) */
+  .mark { position: absolute; pointer-events: none; border-radius: 3px;
+    background: rgb(36 87 197 / 0.12); border: 1px solid rgb(36 87 197 / 0.55); }
   .pages .label { color: var(--muted); font-size: 12px; margin-top: -14px; }
   @media (max-width: 760px) { main { grid-template-columns: 1fr; } .pages { display: none; } }
 </style>
@@ -101,6 +105,9 @@ const LINE = 20;          // высота строки редактора, px
 const DEBOUNCE = 300;     // пауза ввода перед пересборкой, мс
 
 let socket = null, dirty = false, timer = null, revision = 0, lastReport = null;
+// Якоря блоков последней вёрстки (FR-28): start/end — позиции textarea (UTF-16),
+// координаты — пункты от левого верхнего угла листа; ppi — разрешение PNG.
+let anchors = [], ppi = 110, focused = null;
 
 function setState(msg, isDirty) {
   dirty = isDirty;
@@ -150,6 +157,10 @@ function goToLine(line, column) {
   const end = start + (lines[line - 1]?.length ?? 0);
   text.focus();
   text.setSelectionRange(start + Math.max(0, (column || 1) - 1), end);
+  revealLine(line);
+}
+
+function revealLine(line) {
   text.scrollTop = Math.max(0, (line - 1) * LINE - text.clientHeight / 3);
 }
 $("diags").addEventListener("click", (e) => {
@@ -173,30 +184,102 @@ function load(img) {
   if (img.dataset.loaded === want) return;
   const next = new Image();
   next.src = want;
-  next.decode().then(() => { img.src = want; img.dataset.loaded = want; }).catch(() => {});
+  next.decode().then(() => {
+    img.src = want;
+    img.dataset.loaded = want;
+    // Размер листа стал известен — полоса пересчитывается по нему.
+    if (focused?.page === Number(img.dataset.page)) highlight(focused, false);
+  }).catch(() => {});
 }
 
 function renderPages(count) {
-  const imgs = pagesEl.querySelectorAll("img");
-  for (let i = imgs.length; i < count; i++) {
+  const sheets = pagesEl.querySelectorAll(".sheet");
+  for (let i = sheets.length; i < count; i++) {
+    const sheet = document.createElement("div");
+    sheet.className = "sheet";
     const img = document.createElement("img");
     img.dataset.page = i + 1;
     img.alt = `Страница ${i + 1}`;
+    sheet.append(img);
     const label = document.createElement("div");
     label.className = "label";
     label.textContent = i + 1;
-    pagesEl.append(img, label);
+    pagesEl.append(sheet, label);
     observer.observe(img);
   }
-  for (let i = imgs.length - 1; i >= count; i--) {
-    observer.unobserve(imgs[i]);
-    imgs[i].nextElementSibling?.remove();
-    imgs[i].remove();
+  for (let i = sheets.length - 1; i >= count; i--) {
+    observer.unobserve(sheets[i].firstElementChild);
+    sheets[i].nextElementSibling?.remove();
+    sheets[i].remove();
   }
   for (const img of pagesEl.querySelectorAll("img")) {
     if (visible.has(Number(img.dataset.page))) load(img);
   }
 }
+
+// Размер листа в пунктах — по картинке; пока её нет — A4.
+function sheetSize(img) {
+  return img.naturalWidth
+    ? [img.naturalWidth * 72 / ppi, img.naturalHeight * 72 / ppi]
+    : [595.28, 841.89];
+}
+
+// Блок, в котором стоит курсор: последний, начавшийся не позже него.
+function anchorAt(pos) {
+  let best = null;
+  for (const a of anchors) if (a.start <= pos && (!best || a.start > best.start)) best = a;
+  return best;
+}
+
+// Блок под точкой страницы на высоте y (пункты); выше первого блока — первый.
+function anchorAtPoint(page, y) {
+  const onPage = anchors.filter((a) => a.page === page);
+  const above = onPage.filter((a) => a.top <= y);
+  const pick = (list, better) => list.reduce((b, a) => (!b || better(a, b) ? a : b), null);
+  return pick(above, (a, b) => a.top > b.top) ?? pick(onPage, (a, b) => a.top < b.top);
+}
+
+// Полоса поверх страницы блока; scroll — прокрутить страницы к ней.
+function highlight(anchor, scroll) {
+  focused = anchor;
+  pagesEl.querySelector(".mark")?.remove();
+  const img = anchor && pagesEl.querySelector(`img[data-page="${anchor.page}"]`);
+  if (!img) return;
+  const [w, h] = sheetSize(img);
+  const pad = 4; // чуть шире набора, чтобы подсветка не резала первую букву
+  const mark = document.createElement("div");
+  mark.className = "mark";
+  mark.style.left = `${(anchor.left - pad) / w * 100}%`;
+  mark.style.width = `${(anchor.right - anchor.left + 2 * pad) / w * 100}%`;
+  mark.style.top = `${anchor.top / h * 100}%`;
+  mark.style.height = `${(anchor.bottom - anchor.top) / h * 100}%`;
+  img.parentElement.append(mark);
+  if (scroll) {
+    const box = mark.getBoundingClientRect(), view = pagesEl.getBoundingClientRect();
+    if (box.top < view.top || box.bottom > view.bottom) mark.scrollIntoView({ block: "center" });
+  }
+}
+
+// Курсор перешёл в другой блок — подсветить его и показать страницу.
+function followCursor() {
+  if (document.activeElement !== text) return;
+  const anchor = anchorAt(text.selectionStart);
+  if (anchor?.start !== focused?.start) highlight(anchor, true);
+}
+document.addEventListener("selectionchange", followCursor);
+
+// Щелчок по странице: выделить исходник блока и прокрутить к нему.
+pagesEl.addEventListener("click", (e) => {
+  const img = e.target.closest("img");
+  if (!img) return;
+  const [, h] = sheetSize(img);
+  const anchor = anchorAtPoint(Number(img.dataset.page), e.offsetY / img.clientHeight * h);
+  if (!anchor) return;
+  highlight(anchor, false);
+  text.focus({ preventScroll: true });
+  text.setSelectionRange(anchor.start, anchor.end);
+  revealLine(text.value.slice(0, anchor.start).split("\n").length);
+});
 
 function send(msg) {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg));
@@ -268,6 +351,13 @@ function handle(msg) {
       $("failed").classList.remove("show");
       renderDiagnostics(msg.report);
       renderPages(msg.pages);
+      anchors = msg.anchors;
+      ppi = msg.ppi;
+      // Ревизия новая — полоса на месте, но страницы не прыгают.
+      {
+        const pos = document.activeElement === text ? text.selectionStart : focused?.start;
+        highlight(pos === undefined ? null : anchorAt(pos), false);
+      }
       if (!dirty) setState(`сохранено · ${msg.pages} стр. · ${msg.elapsed_ms} мс`, false);
       else setState(`изменено · ${msg.pages} стр. · ${msg.elapsed_ms} мс`, true);
       break;
