@@ -16,8 +16,8 @@ pub use rgost_core::output::RenderError;
 pub use rgost_core::{Mm, Profile, ProfileError, Pt};
 
 use rgost_core::ir::Document;
-pub use rgost_core::output::Paged;
 use rgost_core::output::Renderer;
+pub use rgost_core::output::{Paged, Pixels};
 use rgost_layout::NativeRenderer;
 use rgost_render::TypstRenderer;
 

@@ -55,6 +55,14 @@ enum Command {
         #[arg(long, value_parser = parse_engine, default_value = "typst")]
         engine: rgost::Engine,
     },
+    /// Десктопный редактор (окно, без браузера)
+    Desktop {
+        /// Исходник документа; без него — выбор файла в окне
+        input: Option<PathBuf>,
+        /// Движок вёрстки: typst (по умолчанию) или native (учебный)
+        #[arg(long, value_parser = parse_engine, default_value = "typst")]
+        engine: rgost::Engine,
+    },
     /// Редактор с живым предпросмотром в браузере
     Edit {
         /// Исходник документа
@@ -270,6 +278,8 @@ fn run(command: Command) -> Result<()> {
             print!("{}", rgost::typst_markup(&input).into_diagnostic()?);
             Ok(())
         }
+        Command::Desktop { input, engine } => rgost_desktop::run(input, engine)
+            .map_err(|err| miette::miette!("окно редактора: {err}")),
         Command::Edit {
             input,
             port,

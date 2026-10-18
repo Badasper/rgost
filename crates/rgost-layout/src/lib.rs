@@ -75,6 +75,16 @@ impl Paged for NativeDoc {
         raster::render(&self.pages[index], ppi).map_err(RenderError::Png)
     }
 
+    fn page_rgba(&self, page: usize, ppi: f32) -> Result<rgost_core::output::Pixels, RenderError> {
+        let index = page_index(page, self.page_count())?;
+        let pixmap = raster::draw(&self.pages[index], ppi).map_err(RenderError::Png)?;
+        Ok(rgost_core::output::Pixels {
+            width: pixmap.width(),
+            height: pixmap.height(),
+            rgba: pixmap.take(),
+        })
+    }
+
     fn diagnostics(&self) -> &[Diagnostic] {
         &self.diagnostics
     }

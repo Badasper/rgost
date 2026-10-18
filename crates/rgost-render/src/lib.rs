@@ -151,19 +151,36 @@ impl Paged for Rendered {
     }
 
     fn page_png(&self, page: usize, ppi: f32) -> Result<Vec<u8>, RenderError> {
+        self.pixmap(page, ppi)?
+            .encode_png()
+            .map_err(|e| RenderError::Png(e.to_string()))
+    }
+
+    fn page_rgba(&self, page: usize, ppi: f32) -> Result<rgost_core::output::Pixels, RenderError> {
+        let pixmap = self.pixmap(page, ppi)?;
+        Ok(rgost_core::output::Pixels {
+            width: pixmap.width(),
+            height: pixmap.height(),
+            rgba: pixmap.take(),
+        })
+    }
+
+    fn diagnostics(&self) -> &[Diagnostic] {
+        &self.diagnostics
+    }
+}
+
+impl Rendered {
+    fn pixmap(&self, page: usize, ppi: f32) -> Result<tiny_skia::Pixmap, RenderError> {
         let index = rgost_core::output::page_index(page, self.page_count())?;
         let options = typst_render::RenderOptions {
             pixel_per_pt: (f64::from(ppi) / 72.0).into(),
             ..Default::default()
         };
-        let pixmap = typst_render::render(&self.document.pages()[index], &options);
-        pixmap
-            .encode_png()
-            .map_err(|e| RenderError::Png(e.to_string()))
-    }
-
-    fn diagnostics(&self) -> &[Diagnostic] {
-        &self.diagnostics
+        Ok(typst_render::render(
+            &self.document.pages()[index],
+            &options,
+        ))
     }
 }
 

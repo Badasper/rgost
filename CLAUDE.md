@@ -17,6 +17,7 @@ Rust, поэтому код пишем идиоматично и без срез
 | `rgost` | Фасад: операции, общие для CLI и MCP |
 | `rgost-mcp` | MCP-сервер поверх фасада |
 | `rgost-edit` | `rgost edit`: редактор в браузере, axum + WebSocket (docs/editor.md) |
+| `rgost-desktop` | `rgost desktop`: окно на egui без браузера (docs/editor.md) |
 | `rgost-cli` | Бинарник `rgost` |
 
 Общий интерфейс движков — трейты `Renderer`/`Paged` в `crates/rgost-core/src/output.rs`.
@@ -76,6 +77,10 @@ Rust, поэтому код пишем идиоматично и без срез
 и перезапустить `rgost edit`. Проверять во встроенном браузере: правка → замечания и страницы,
 щелчок по замечанию → строка, Cmd+S → файл, правка файла извне → обновление или плашка конфликта.
 Сквозной тест с WebSocket-клиентом — `crates/rgost-edit/tests/editor.rs`.
+
+Десктопная версия проверяется снимком окна: `RGOST_DESKTOP_SCREENSHOT=<scratchpad>/win.png
+rgost desktop <doc.md>` — окно само сохранит PNG и закроется (снимок экрана через macOS без
+разрешения на запись экрана окна не видит). Логика окна — в `model.rs` и `worker.rs` с тестами.
 
 ## Snapshot-тесты парсера
 

@@ -42,6 +42,17 @@ pub enum RenderError {
     },
 }
 
+/// Пиксели страницы: RGBA с premultiplied alpha, построчно сверху вниз.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pixels {
+    /// Ширина, пикселей.
+    pub width: u32,
+    /// Высота, пикселей.
+    pub height: u32,
+    /// `width * height * 4` байтов.
+    pub rgba: Vec<u8>,
+}
+
 /// Свёрстанный документ. `Send + Sync`: редактор держит его между задачами
 /// tokio и рисует страницы из разных потоков.
 pub trait Paged: Send + Sync {
@@ -53,6 +64,9 @@ pub trait Paged: Send + Sync {
 
     /// Страница `page` (с 1) в PNG; `ppi` — пикселей на дюйм.
     fn page_png(&self, page: usize, ppi: f32) -> Result<Vec<u8>, RenderError>;
+
+    /// Страница `page` (с 1) как пиксели — для окна, без кодирования в PNG.
+    fn page_rgba(&self, page: usize, ppi: f32) -> Result<Pixels, RenderError>;
 
     /// Предупреждения вёрстки.
     fn diagnostics(&self) -> &[Diagnostic];

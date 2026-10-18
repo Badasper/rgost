@@ -57,8 +57,13 @@ impl OutlineBuilder for Sink {
     }
 }
 
-/// Рисует страницу; `ppi` — пикселей на дюйм.
+/// Рисует страницу в PNG; `ppi` — пикселей на дюйм.
 pub fn render(page: &Page, ppi: f32) -> Result<Vec<u8>, String> {
+    draw(page, ppi)?.encode_png().map_err(|e| e.to_string())
+}
+
+/// Рисует страницу в пиксели.
+pub fn draw(page: &Page, ppi: f32) -> Result<Pixmap, String> {
     let px = ppi / 72.0;
     let mut pixmap = Pixmap::new(
         (page.width * px).ceil() as u32,
@@ -130,7 +135,7 @@ pub fn render(page: &Page, ppi: f32) -> Result<Vec<u8>, String> {
             }
         }
     }
-    pixmap.encode_png().map_err(|e| e.to_string())
+    Ok(pixmap)
 }
 
 fn stroke(pixmap: &mut Pixmap, path: Option<tiny_skia::Path>, width: f32) {

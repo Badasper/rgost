@@ -1,0 +1,540 @@
+//! Окно редактора на egui: меню, исходник с номерами строк, замечания, страницы.
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
+
+use eframe::egui::{
+    self, Color32, ColorImage, Id, Key, KeyboardShortcut, Modifiers, RichText, TextureHandle,
+    TextureOptions, ViewportCommand,
+};
+use notify_debouncer_mini::notify::RecursiveMode;
+use notify_debouncer_mini::{DebounceEventResult, Debouncer, new_debouncer};
+use rgost::{CheckReport, Engine, Severity};
+
+use crate::model::{DiskChange, Doc, line_char_range};
+use crate::worker::{Event, Job, Worker};
+
+/// Пауза ввода перед пересборкой.
+const DEBOUNCE: Duration = Duration::from_millis(300);
+
+const TEXT_ID: &str = "rgost-source";
+
+type FileWatcher = Debouncer<notify_debouncer_mini::notify::RecommendedWatcher>;
+
+/// Состояние окна.
+pub struct App {
+    doc: Doc,
+    worker: Worker,
+    revision: u64,
+    /// Когда была последняя правка, ещё не отправленная на вёрстку.
+    pending_since: Option<Instant>,
+    report: Option<CheckReport>,
+    pages: Vec<Option<TextureHandle>>,
+    status: String,
+    failed: Option<String>,
+    /// Версия файла с диска, пришедшая при несохранённых правках.
+    conflict: Option<String>,
+    /// Переход к строке, который нужно выполнить в следующем кадре.
+    goto: Option<usize>,
+    /// Ширина страницы в окне, доля ширины панели.
+    zoom: f32,
+    ask_on_close: bool,
+    watcher: Option<(FileWatcher, Receiver<()>)>,
+    error: Option<String>,
+    /// Отладка: снять окно в PNG, когда страницы готовы, и закрыться
+    /// (`RGOST_DESKTOP_SCREENSHOT=путь`) — чтобы агент мог проверить интерфейс.
+    screenshot: Option<(PathBuf, Instant, bool)>,
+}
+
+impl App {
+    /// Создаёт окно; `path` — файл для открытия.
+    pub fn new(cc: &eframe::CreationContext<'_>, path: Option<PathBuf>, engine: Engine) -> Self {
+        let ctx = cc.egui_ctx.clone();
+        let worker = Worker::start(engine, move || ctx.request_repaint());
+        let mut app = Self {
+            doc: Doc::default(),
+            worker,
+            revision: 0,
+            pending_since: None,
+            report: None,
+            pages: Vec::new(),
+            status: "откройте документ: Файл → Открыть…".to_owned(),
+            failed: None,
+            conflict: None,
+            goto: None,
+            zoom: 0.95,
+            ask_on_close: false,
+            watcher: None,
+            error: None,
+            screenshot: std::env::var_os("RGOST_DESKTOP_SCREENSHOT")
+                .map(|p| (PathBuf::from(p), Instant::now(), false)),
+        };
+        if let Some(path) = path {
+            app.open(&path);
+        }
+        app
+    }
+
+    fn open(&mut self, path: &Path) {
+        match Doc::open(path) {
+            Ok(doc) => {
+                self.doc = doc;
+                self.pages.clear();
+                self.report = None;
+                self.conflict = None;
+                self.watch(path);
+                self.submit();
+            }
+            Err(err) => self.error = Some(format!("не удалось открыть {}: {err}", path.display())),
+        }
+    }
+
+    /// Следит за файлом: события приходят в своём потоке, сюда — через канал.
+    fn watch(&mut self, path: &Path) {
+        let (tx, rx) = mpsc::channel();
+        let name = path.file_name().map(|n| n.to_owned());
+        let debouncer = new_debouncer(
+            Duration::from_millis(200),
+            move |res: DebounceEventResult| {
+                if let Ok(events) = res {
+                    if events.iter().any(|e| e.path.file_name() == name.as_deref()) {
+                        let _ = tx.send(());
+                    }
+                }
+            },
+        );
+        let dir = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."))
+            .to_owned();
+        self.watcher = debouncer.ok().and_then(|mut d| {
+            d.watcher().watch(&dir, RecursiveMode::NonRecursive).ok()?;
+            Some((d, rx))
+        });
+    }
+
+    fn submit(&mut self) {
+        let Some(path) = self.doc.path.clone() else {
+            return;
+        };
+        self.revision += 1;
+        self.pending_since = None;
+        self.worker.submit(Job {
+            revision: self.revision,
+            path,
+            text: self.doc.text.clone(),
+        });
+    }
+
+    fn save(&mut self) {
+        match self.doc.save() {
+            Ok(()) => self.error = None,
+            Err(err) => self.error = Some(format!("не удалось сохранить: {err}")),
+        }
+    }
+
+    fn pick_and_open(&mut self) {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("Документ rgost", &["md"])
+            .pick_file()
+        {
+            self.open(&path);
+        }
+    }
+
+    /// Ответы фонового потока и наблюдателя за файлом.
+    fn poll(&mut self, ctx: &egui::Context) {
+        while let Ok(event) = self.worker.events.try_recv() {
+            match event {
+                Event::Laid {
+                    revision,
+                    pages,
+                    report,
+                    elapsed_ms,
+                } if revision == self.revision => {
+                    self.pages.resize_with(pages, || None);
+                    self.status = format!("{pages} стр. · {elapsed_ms} мс");
+                    self.report = Some(report);
+                    self.failed = None;
+                }
+                Event::Page {
+                    revision,
+                    page,
+                    pixels,
+                } if revision == self.revision => {
+                    let image = ColorImage::from_rgba_premultiplied(
+                        [pixels.width as usize, pixels.height as usize],
+                        &pixels.rgba,
+                    );
+                    let slot = &mut self.pages[page - 1];
+                    match slot {
+                        // Та же текстура — без мигания при обновлении.
+                        Some(texture) => texture.set(image, TextureOptions::LINEAR),
+                        None => {
+                            *slot = Some(ctx.load_texture(
+                                format!("page-{page}"),
+                                image,
+                                TextureOptions::LINEAR,
+                            ));
+                        }
+                    }
+                }
+                Event::Failed { revision, message } if revision == self.revision => {
+                    self.failed = Some(message);
+                }
+                _ => {} // ответ на устаревшую ревизию
+            }
+        }
+        let changed = self
+            .watcher
+            .as_ref()
+            .is_some_and(|(_, rx)| rx.try_iter().count() > 0);
+        if changed {
+            if let Some(disk) = self
+                .doc
+                .path
+                .as_ref()
+                .and_then(|p| std::fs::read_to_string(p).ok())
+            {
+                match self.doc.disk_changed(disk) {
+                    DiskChange::Same => {}
+                    DiskChange::Replaced => self.submit(),
+                    DiskChange::Conflict(disk) => self.conflict = Some(disk),
+                }
+            }
+        }
+        if self.pending_since.is_some_and(|t| t.elapsed() >= DEBOUNCE) {
+            self.submit();
+        }
+        if let Some(t) = self.pending_since {
+            ctx.request_repaint_after(DEBOUNCE.saturating_sub(t.elapsed()));
+        }
+    }
+
+    /// Отладочный снимок окна (см. поле `screenshot`).
+    fn debug_screenshot(&mut self, ctx: &egui::Context) {
+        let Some((path, started, requested)) = &mut self.screenshot else {
+            return;
+        };
+        let ready = !self.pages.is_empty() && self.pages.iter().all(Option::is_some);
+        if *requested || !(ready || started.elapsed() > Duration::from_secs(20)) {
+            ctx.request_repaint_after(Duration::from_millis(200));
+            return;
+        }
+        if started.elapsed() < Duration::from_millis(1500) {
+            ctx.request_repaint_after(Duration::from_millis(200));
+            return;
+        }
+        *requested = true;
+        let path = path.clone();
+        let close = ctx.clone();
+        ctx.request_screenshot(move |image| {
+            let [w, h] = image.size;
+            let saved = tiny_skia::IntSize::from_wh(w as u32, h as u32)
+                .and_then(|size| tiny_skia::Pixmap::from_vec(image.as_raw().to_vec(), size))
+                .map(|pixmap| pixmap.save_png(&path));
+            match saved {
+                Some(Ok(())) => eprintln!("снимок окна: {}", path.display()),
+                _ => eprintln!("не удалось сохранить снимок окна {}", path.display()),
+            }
+            close.send_viewport_cmd(ViewportCommand::Close);
+            close.request_repaint();
+        });
+    }
+
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        let save = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
+        let open = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
+        if ctx.input_mut(|i| i.consume_shortcut(&save)) {
+            self.save();
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&open)) {
+            self.pick_and_open();
+        }
+    }
+
+    fn menu(&mut self, ui: &mut egui::Ui) {
+        egui::MenuBar::new().ui(ui, |ui| {
+            ui.menu_button("Файл", |ui| {
+                if ui.button(format!("Открыть…   {}", shortcut("O"))).clicked() {
+                    self.pick_and_open();
+                }
+                let save = egui::Button::new(format!("Сохранить   {}", shortcut("S")));
+                if ui.add_enabled(self.doc.path.is_some(), save).clicked() {
+                    self.save();
+                }
+            });
+            ui.menu_button("Вид", |ui| {
+                ui.add(egui::Slider::new(&mut self.zoom, 0.4..=1.0).text("ширина страниц"));
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(&self.status);
+                if let Some(report) = &self.report {
+                    // Значков ✖ и ⚠ нет во встроенных шрифтах egui — пишем словами.
+                    ui.label(
+                        RichText::new(format!("предупреждений {}", report.warnings()))
+                            .color(warn_color(ui)),
+                    );
+                    ui.label(
+                        RichText::new(format!("ошибок {}", report.errors())).color(err_color(ui)),
+                    );
+                }
+                let state = if self.doc.is_dirty() {
+                    "изменено"
+                } else {
+                    "сохранено"
+                };
+                if self.doc.path.is_some() {
+                    ui.label(RichText::new(state).weak());
+                }
+            });
+        });
+    }
+
+    fn banners(&mut self, ui: &mut egui::Ui) {
+        if let Some(message) = self.error.clone().or_else(|| self.failed.clone()) {
+            ui.colored_label(err_color(ui), message);
+        }
+        if self.conflict.is_some() {
+            ui.horizontal(|ui| {
+                ui.colored_label(
+                    warn_color(ui),
+                    "Файл изменён на диске, а здесь есть несохранённые правки.",
+                );
+                if ui.button("Взять с диска").clicked() {
+                    if let Some(disk) = self.conflict.take() {
+                        self.doc.take_disk(disk);
+                        self.submit();
+                    }
+                }
+                if ui.button("Оставить мои").clicked() {
+                    self.conflict = None;
+                }
+            });
+        }
+    }
+
+    fn diagnostics(&mut self, ui: &mut egui::Ui) {
+        let Some(report) = &self.report else { return };
+        if report.diagnostics.is_empty() {
+            ui.label(RichText::new("Замечаний нет").weak());
+            return;
+        }
+        let index = rgost::LineIndex::new(&report.source);
+        let mut jump = None;
+        egui::ScrollArea::vertical()
+            .id_salt("diags")
+            .show(ui, |ui| {
+                for d in &report.diagnostics {
+                    let (line, col) = index.line_col(d.span.start);
+                    let color = match d.severity {
+                        Severity::Error => err_color(ui),
+                        Severity::Warning => warn_color(ui),
+                    };
+                    let clause = d.clause.map(|c| format!(" · {c}")).unwrap_or_default();
+                    let row = ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("{line}:{col}")).monospace().weak());
+                        ui.label(RichText::new("•").strong().color(color));
+                        ui.label(&d.message);
+                        ui.label(RichText::new(format!("{}{clause}", d.code)).weak().small());
+                    });
+                    let row = row.response.interact(egui::Sense::click());
+                    let row = if let Some(note) = &d.note {
+                        row.on_hover_text(note)
+                    } else {
+                        row
+                    };
+                    if row.clicked() {
+                        jump = Some(line);
+                    }
+                }
+            });
+        if let Some(line) = jump {
+            self.goto = Some(line);
+        }
+    }
+
+    fn source(&mut self, ui: &mut egui::Ui) {
+        let marks: std::collections::HashMap<usize, Severity> = self
+            .report
+            .as_ref()
+            .map(|r| {
+                let index = rgost::LineIndex::new(&r.source);
+                let mut m = std::collections::HashMap::new();
+                for d in &r.diagnostics {
+                    let line = index.line_col(d.span.start).0;
+                    let e = m.entry(line).or_insert(d.severity);
+                    if d.severity == Severity::Error {
+                        *e = Severity::Error;
+                    }
+                }
+                m
+            })
+            .unwrap_or_default();
+        let id = Id::unique(TEXT_ID);
+        if let Some(line) = self.goto.take() {
+            let (start, end) = line_char_range(&self.doc.text, line);
+            if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {
+                let range = egui::text::CCursorRange::two(
+                    egui::text::CCursor::new(start),
+                    egui::text::CCursor::new(end),
+                );
+                state.cursor.set_char_range(Some(range));
+                state.store(ui.ctx(), id);
+            }
+            ui.ctx().memory_mut(|m| m.request_focus(id));
+        }
+        // Номера строк и текст в одной прокрутке — всегда на одной высоте.
+        egui::ScrollArea::both()
+            .id_salt("source")
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                ui.horizontal_top(|ui| {
+                    let lines = self.doc.text.split('\n').count();
+                    let mut numbers = egui::text::LayoutJob::default();
+                    let font = egui::TextStyle::Monospace.resolve(ui.style());
+                    for n in 1..=lines {
+                        let color = match marks.get(&n) {
+                            Some(Severity::Error) => err_color(ui),
+                            Some(Severity::Warning) => warn_color(ui),
+                            None => ui.visuals().weak_text_color(),
+                        };
+                        let mark = if marks.contains_key(&n) { "• " } else { "  " };
+                        numbers.append(
+                            &format!("{mark}{n:>4}\n"),
+                            0.0,
+                            egui::TextFormat::simple(font.clone(), color),
+                        );
+                    }
+                    // Отступ сверху как у TextEdit, чтобы номера стояли против строк.
+                    ui.add_space(0.0);
+                    ui.vertical(|ui| {
+                        ui.add_space(ui.spacing().button_padding.y);
+                        ui.label(numbers);
+                    });
+                    let output = egui::TextEdit::multiline(&mut self.doc.text)
+                        .id(id)
+                        .code_editor()
+                        .desired_width(f32::INFINITY)
+                        .desired_rows(lines.max(30))
+                        .frame(egui::Frame::NONE)
+                        .show(ui);
+                    if output.response.changed() {
+                        self.pending_since = Some(Instant::now());
+                    }
+                });
+            });
+    }
+
+    fn pages(&self, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical()
+            .id_salt("pages")
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    let width = ui.available_width() * self.zoom;
+                    for (i, page) in self.pages.iter().enumerate() {
+                        let size = egui::vec2(width, width * 297.0 / 210.0);
+                        match page {
+                            Some(texture) => {
+                                ui.add(egui::Image::from_texture((texture.id(), size)));
+                            }
+                            None => {
+                                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                                ui.painter().rect_filled(rect, 0.0, Color32::WHITE);
+                            }
+                        }
+                        ui.label(RichText::new(format!("{}", i + 1)).weak().small());
+                        ui.add_space(12.0);
+                    }
+                });
+            });
+    }
+
+    fn confirm_close(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.viewport().close_requested())
+            && self.doc.is_dirty()
+            && !self.ask_on_close
+        {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.ask_on_close = true;
+        }
+        if !self.ask_on_close {
+            return;
+        }
+        let modal = egui::Modal::new(Id::unique("rgost-close")).show(ctx, |ui| {
+            ui.heading("Сохранить изменения?");
+            ui.label("В документе есть несохранённые правки.");
+            ui.horizontal(|ui| {
+                if ui.button("Сохранить").clicked() {
+                    self.save();
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                }
+                if ui.button("Не сохранять").clicked() {
+                    self.doc.saved = self.doc.text.clone();
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                }
+                if ui.button("Отмена").clicked() {
+                    self.ask_on_close = false;
+                }
+            });
+        });
+        if modal.should_close() {
+            self.ask_on_close = false;
+        }
+    }
+}
+
+/// Подпись сочетания клавиш без символа ⌘ (его нет во встроенных шрифтах).
+fn shortcut(key: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("Cmd+{key}")
+    } else {
+        format!("Ctrl+{key}")
+    }
+}
+
+fn err_color(ui: &egui::Ui) -> Color32 {
+    ui.visuals().error_fg_color
+}
+
+fn warn_color(ui: &egui::Ui) -> Color32 {
+    ui.visuals().warn_fg_color
+}
+
+impl eframe::App for App {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll(ctx);
+        self.shortcuts(ctx);
+        self.debug_screenshot(ctx);
+        ctx.send_viewport_cmd(ViewportCommand::Title(self.doc.title()));
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        egui::Panel::top("menu").show(ui, |ui| {
+            self.menu(ui);
+            self.banners(ui);
+        });
+        egui::Panel::left("source-panel")
+            .resizable(true)
+            .default_size(ctx.content_rect().width() * 0.5)
+            .show(ui, |ui| {
+                egui::Panel::bottom("diags-panel")
+                    .resizable(true)
+                    .default_size(140.0)
+                    .show(ui, |ui| self.diagnostics(ui));
+                egui::CentralPanel::default().show(ui, |ui| self.source(ui));
+            });
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(ui.visuals().extreme_bg_color)
+                    .inner_margin(12.0),
+            )
+            .show(ui, |ui| self.pages(ui));
+        self.confirm_close(&ctx);
+    }
+}
