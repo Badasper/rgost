@@ -370,8 +370,15 @@ impl App {
             Format::Inline(style) => format::toggle_inline(text, selection, style),
             Format::Heading(level) => format::set_heading(text, selection, level),
             Format::List(kind) => format::toggle_list(text, selection, kind),
-            Format::Shift { deeper } => format::shift_list(text, selection, deeper),
+            Format::Shift { deeper } => match format::shift_list(text, selection, deeper) {
+                Ok(edited) => edited,
+                Err(why) => {
+                    self.error = Some(why.to_owned());
+                    return;
+                }
+            },
         };
+        self.error = None;
         if edited.text != self.doc.text {
             self.doc.text = edited.text;
             self.pending_since = Some(Instant::now());

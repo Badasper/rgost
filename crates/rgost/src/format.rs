@@ -158,7 +158,8 @@ pub enum ListKind {
 }
 
 /// Делает строки выделения пунктами списка `kind`; если все они уже такие —
-/// снимает список. Пустые строки не трогает.
+/// снимает список. Пустые строки между будущими пунктами убираются: это один
+/// список, а не несколько списков из одного перечисления (п. 6.7.1).
 pub fn toggle_list(text: &str, selection: (usize, usize), kind: ListKind) -> Edited {
     let (first, last) = line_span(text, selection);
     let all_already = text[first..last]
@@ -169,32 +170,117 @@ pub fn toggle_list(text: &str, selection: (usize, usize), kind: ListKind) -> Edi
         ListKind::Bullet => "- ",
         ListKind::Numbered => "1. ",
     };
-    map_lines(text, selection, |line| {
-        if line.trim().is_empty() {
-            return line.to_owned();
-        }
-        let (indent, _, body) = split_item(line);
-        let body = strip_heading(body);
-        if all_already {
-            format!("{indent}{body}")
-        } else {
-            format!("{indent}{marker}{body}")
-        }
-    })
+    let lines: Vec<String> = text[first..last]
+        .split('\n')
+        .filter(|line| all_already || !line.trim().is_empty())
+        .map(|line| {
+            if line.trim().is_empty() {
+                return line.to_owned();
+            }
+            let (indent, _, body) = split_item(line);
+            let body = strip_heading(body);
+            if all_already {
+                format!("{indent}{body}")
+            } else {
+                format!("{indent}{marker}{body}")
+            }
+        })
+        .collect();
+    replace_lines(text, first, last, &lines.join("\n"))
 }
+
+fn replace_lines(text: &str, first: usize, last: usize, changed: &str) -> Edited {
+    let start = chars(&text[..first]);
+    Edited {
+        selection: (start, start + chars(changed)),
+        text: format!("{}{changed}{}", &text[..first], &text[last..]),
+    }
+}
+
+fn indent_of(line: &str) -> usize {
+    line.len() - line.trim_start_matches(' ').len()
+}
+
+/// Почему пункт нельзя сдвинуть глубже.
+pub const NO_PARENT: &str = "глубже можно сдвинуть только пункт, над которым стоит пункт того же уровня — он станет родителем";
 
 /// Сдвигает пункты выделения на уровень глубже или выше. Три пробела
 /// подходят и под `- `, и под `1. `.
-pub fn shift_list(text: &str, selection: (usize, usize), deeper: bool) -> Edited {
-    map_lines(text, selection, |line| {
-        if line.trim().is_empty() {
-            line.to_owned()
-        } else if deeper {
-            format!("   {line}")
-        } else {
-            let spaces = line.len() - line.trim_start_matches(' ').len();
-            line[spaces.min(3)..].to_owned()
+///
+/// Глубже — только под пункт того же уровня над выделением (он становится
+/// родителем). Если родительский список маркированный, он становится
+/// нумерованным: дефисный список не делят на вложенные (п. 6.7.4).
+pub fn shift_list(
+    text: &str,
+    selection: (usize, usize),
+    deeper: bool,
+) -> Result<Edited, &'static str> {
+    let (first, last) = line_span(text, selection);
+    if !deeper {
+        let lines: Vec<String> = text[first..last]
+            .split('\n')
+            .map(|line| {
+                let spaces = indent_of(line);
+                line[spaces.min(3)..].to_owned()
+            })
+            .collect();
+        return Ok(replace_lines(text, first, last, &lines.join("\n")));
+    }
+    let all: Vec<&str> = text.split('\n').collect();
+    let first_line = text[..first].matches('\n').count();
+    let last_line = first_line + text[first..last].matches('\n').count();
+    let level = indent_of(all[first_line]);
+    // Родитель — ближайший непустой пункт выше с тем же отступом.
+    let parent = all[..first_line]
+        .iter()
+        .rposition(|l| !l.trim().is_empty() && indent_of(l) <= level)
+        .filter(|&i| indent_of(all[i]) == level && split_item(all[i]).1.is_some())
+        .ok_or(NO_PARENT)?;
+    if split_item(all[first_line]).1.is_none() {
+        return Err(NO_PARENT);
+    }
+    let mut lines: Vec<String> = all.iter().map(|l| (*l).to_owned()).collect();
+    for line in &mut lines[first_line..=last_line] {
+        if !line.trim().is_empty() {
+            *line = format!("   {line}");
         }
+    }
+    // Весь родительский список: пункты того же отступа вокруг, с их вложенными.
+    if split_item(all[parent]).1 == Some(ListKind::Bullet) {
+        let in_list = |l: &str| {
+            l.trim().is_empty()
+                || indent_of(l) > level
+                || (indent_of(l) == level && split_item(l).1.is_some())
+        };
+        let mut top = parent;
+        while top > 0 && in_list(all[top - 1]) && !all[top - 1].trim().is_empty() {
+            top -= 1;
+        }
+        let mut bottom = parent;
+        while bottom + 1 < lines.len()
+            && in_list(&lines[bottom + 1])
+            && !lines[bottom + 1].trim().is_empty()
+        {
+            bottom += 1;
+        }
+        for line in &mut lines[top..=bottom] {
+            if indent_of(line) == level
+                && let (indent, Some(ListKind::Bullet), body) = split_item(line)
+            {
+                *line = format!("{indent}1. {body}");
+            }
+        }
+    }
+    // Выделение — сдвинутые строки.
+    let start: usize = lines[..first_line].iter().map(|l| chars(l) + 1).sum();
+    let len: usize = lines[first_line..=last_line]
+        .iter()
+        .map(|l| chars(l))
+        .sum::<usize>()
+        + (last_line - first_line);
+    Ok(Edited {
+        text: lines.join("\n"),
+        selection: (start, start + len),
     })
 }
 
@@ -295,10 +381,33 @@ mod tests {
     #[test]
     fn list_levels_shift() {
         let text = "- а\n- б\n";
-        let deeper = shift_list(text, sel(text, "б"), true);
-        assert_eq!(deeper.text, "- а\n   - б\n");
-        let back = shift_list(&deeper.text, sel(&deeper.text, "б"), false);
-        assert_eq!(back.text, text);
+        let deeper = shift_list(text, sel(text, "б"), true).unwrap();
+        // Дефисный родитель не делится на вложенные — становится нумерованным.
+        assert_eq!(deeper.text, "1. а\n   - б\n");
+        let back = shift_list(&deeper.text, sel(&deeper.text, "б"), false).unwrap();
+        assert_eq!(back.text, "1. а\n- б\n");
+    }
+
+    #[test]
+    fn deeper_needs_parent_item() {
+        let text = "Текст:\n\n- а\n- б\n";
+        assert_eq!(
+            shift_list(text, sel(text, "а"), true),
+            Err(NO_PARENT),
+            "первый пункт"
+        );
+        let text = "Абзац.\n";
+        assert_eq!(shift_list(text, (0, 0), true), Err(NO_PARENT), "не пункт");
+        let text = "1. а\n   1. б\n   1. в\n";
+        let deeper = shift_list(text, sel(text, "в"), true).unwrap();
+        assert_eq!(deeper.text, "1. а\n   1. б\n      1. в\n");
+    }
+
+    #[test]
+    fn list_from_paragraphs_is_one_tight_list() {
+        let text = "Задачи:\n\nсбор;\n\nпередача.\n";
+        let edited = toggle_list(text, sel(text, "сбор;\n\nпередача."), ListKind::Bullet);
+        assert_eq!(edited.text, "Задачи:\n\n- сбор;\n- передача.\n");
     }
 
     #[test]

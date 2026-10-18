@@ -63,7 +63,7 @@ expression: markup
 
 #item("1)", depth: 1)[#metadata(1423)<rgost-src>до оплаты — без ограничений;]
 
-#item("2)", depth: 1)[#metadata(1482)<rgost-src>после оплаты — только статуса;]
+#item("2)", depth: 1)[#metadata(1482)<rgost-src>после оплаты — только статуса.]
 
 
 #item("в)", depth: 0)[#metadata(1542)<rgost-src>отмена заказа.]

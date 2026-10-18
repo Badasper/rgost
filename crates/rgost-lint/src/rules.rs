@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use rgost_core::diag::{Diagnostic, Span};
 use rgost_core::ir::{Block, Inline, ObjectKind, SectionKind, plain_text};
 
+use crate::lists;
 use crate::text;
 use crate::walk::{self, Place};
 use crate::{Context, Rule};
@@ -26,6 +27,11 @@ pub fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(UnusedLabel),
         Box::new(MathSign),
         Box::new(ChangeLogLast),
+        Box::new(lists::ListIntro),
+        Box::new(lists::ListItemCase),
+        Box::new(lists::ListItemEnd),
+        Box::new(lists::ListMinItems),
+        Box::new(lists::ListNestedHyphen),
         Box::new(text::ControlChar),
         Box::new(text::InvisibleChar),
         Box::new(text::Bidi),
