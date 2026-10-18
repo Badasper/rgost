@@ -10,10 +10,10 @@ use eframe::egui::{
 };
 use notify_debouncer_mini::notify::RecursiveMode;
 use notify_debouncer_mini::{DebounceEventResult, Debouncer, new_debouncer};
-use rgost::{CheckReport, Engine, Severity};
+use rgost::{Anchor, CheckReport, Engine, Severity};
 
-use crate::model::{DiskChange, Doc, line_char_range};
-use crate::worker::{Event, Job, Worker};
+use crate::model::{DiskChange, Doc, anchor_rect, char_to_byte, line_char_range};
+use crate::worker::{Event, Job, PPI, Worker};
 
 /// Пауза ввода перед пересборкой.
 const DEBOUNCE: Duration = Duration::from_millis(300);
@@ -39,6 +39,14 @@ pub struct App {
     goto: Option<usize>,
     /// Ширина страницы в окне, доля ширины панели.
     zoom: f32,
+    /// Где на страницах блоки исходника (FR-28).
+    anchors: Vec<Anchor>,
+    /// Курсор в исходнике, байт.
+    cursor: Option<usize>,
+    /// Блок под курсором — подсвечивается на странице.
+    focus: Option<Anchor>,
+    /// Прокрутить страницы к блоку под курсором в следующем кадре.
+    scroll_to_focus: bool,
     ask_on_close: bool,
     watcher: Option<(FileWatcher, Receiver<()>)>,
     error: Option<String>,
@@ -64,6 +72,10 @@ impl App {
             conflict: None,
             goto: None,
             zoom: 0.95,
+            anchors: Vec::new(),
+            cursor: None,
+            focus: None,
+            scroll_to_focus: false,
             ask_on_close: false,
             watcher: None,
             error: None,
@@ -73,6 +85,10 @@ impl App {
         if let Some(path) = path {
             app.open(&path);
         }
+        // Отладка вместе со снимком: курсор на строку N исходника.
+        app.goto = std::env::var("RGOST_DESKTOP_LINE")
+            .ok()
+            .and_then(|n| n.parse().ok());
         app
     }
 
@@ -152,9 +168,17 @@ impl App {
                     revision,
                     pages,
                     report,
+                    anchors,
                     elapsed_ms,
                 } if revision == self.revision => {
                     self.pages.resize_with(pages, || None);
+                    self.anchors = anchors;
+                    // После пересборки блок мог сдвинуться — подсветка следует
+                    // за ним, но страницы не прыгают, пока курсор в том же блоке.
+                    self.focus = self
+                        .cursor
+                        .and_then(|c| rgost::anchor_at(&self.anchors, c))
+                        .copied();
                     self.status = format!("{pages} стр. · {elapsed_ms} мс");
                     self.report = Some(report);
                     self.failed = None;
@@ -418,15 +442,22 @@ impl App {
         let id = Id::unique(TEXT_ID);
         if let Some(line) = self.goto.take() {
             let (start, end) = line_char_range(&self.doc.text, line);
-            if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {
-                let range = egui::text::CCursorRange::two(
-                    egui::text::CCursor::new(start),
-                    egui::text::CCursor::new(end),
-                );
-                state.cursor.set_char_range(Some(range));
-                state.store(ui.ctx(), id);
+            match egui::TextEdit::load_state(ui.ctx(), id) {
+                Some(mut state) => {
+                    let range = egui::text::CCursorRange::two(
+                        egui::text::CCursor::new(start),
+                        egui::text::CCursor::new(end),
+                    );
+                    state.cursor.set_char_range(Some(range));
+                    state.store(ui.ctx(), id);
+                    ui.ctx().memory_mut(|m| m.request_focus(id));
+                }
+                // Поле ещё ни разу не показано — курсор встал бы в конец текста.
+                None => {
+                    self.goto = Some(line);
+                    ui.ctx().request_repaint();
+                }
             }
-            ui.ctx().memory_mut(|m| m.request_focus(id));
         }
         // Номера строк и текст в одной прокрутке — всегда на одной высоте.
         egui::ScrollArea::both()
@@ -466,11 +497,34 @@ impl App {
                     if output.response.changed() {
                         self.pending_since = Some(Instant::now());
                     }
+                    if output.response.has_focus()
+                        && let Some(range) = output.cursor_range
+                    {
+                        let cursor = char_to_byte(&self.doc.text, range.primary.index.0);
+                        if self.cursor != Some(cursor) {
+                            self.cursor = Some(cursor);
+                            self.follow_cursor();
+                        }
+                    }
                 });
             });
     }
 
-    fn pages(&self, ui: &mut egui::Ui) {
+    /// Курсор переехал: подсветить его блок; если блок другой — прокрутить к нему.
+    fn follow_cursor(&mut self) {
+        let next = self
+            .cursor
+            .and_then(|c| rgost::anchor_at(&self.anchors, c))
+            .copied();
+        if next.map(|a| a.offset) != self.focus.map(|a| a.offset) {
+            self.scroll_to_focus = next.is_some();
+        }
+        self.focus = next;
+    }
+
+    fn pages(&mut self, ui: &mut egui::Ui) {
+        let focus = self.focus;
+        let mut scroll = std::mem::take(&mut self.scroll_to_focus);
         egui::ScrollArea::vertical()
             .id_salt("pages")
             .auto_shrink(false)
@@ -479,13 +533,40 @@ impl App {
                     let width = ui.available_width() * self.zoom;
                     for (i, page) in self.pages.iter().enumerate() {
                         let size = egui::vec2(width, width * 297.0 / 210.0);
-                        match page {
+                        let rect = match page {
                             Some(texture) => {
-                                ui.add(egui::Image::from_texture((texture.id(), size)));
+                                ui.add(egui::Image::from_texture((texture.id(), size))).rect
                             }
                             None => {
                                 let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
                                 ui.painter().rect_filled(rect, 0.0, Color32::WHITE);
+                                rect
+                            }
+                        };
+                        if let Some(anchor) = focus.filter(|a| a.page == i + 1) {
+                            // Ширина листа в пунктах — по картинке; пока её нет — A4.
+                            let page_pt = page
+                                .as_ref()
+                                .map_or(595.28, |t| t.size()[0] as f32 * 72.0 / PPI);
+                            let scale = rect.width() / page_pt;
+                            let (x0, y0, x1, y1) =
+                                anchor_rect(&anchor, (rect.left(), rect.top()), scale);
+                            let mark =
+                                egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1));
+                            let color = ui.visuals().selection.bg_fill;
+                            ui.painter()
+                                .rect_filled(mark, 2.0, color.gamma_multiply(0.25));
+                            ui.painter().rect_filled(
+                                egui::Rect::from_min_max(
+                                    mark.min,
+                                    egui::pos2(mark.min.x + 3.0, mark.max.y),
+                                ),
+                                0.0,
+                                color,
+                            );
+                            if scroll {
+                                ui.scroll_to_rect(mark, Some(egui::Align::Center));
+                                scroll = false;
                             }
                         }
                         ui.label(RichText::new(format!("{}", i + 1)).weak().small());
@@ -493,6 +574,8 @@ impl App {
                     }
                 });
             });
+        // Страницы ещё не пришли — прокрутим, когда появятся.
+        self.scroll_to_focus |= scroll;
     }
 
     fn confirm_close(&mut self, ctx: &egui::Context) {

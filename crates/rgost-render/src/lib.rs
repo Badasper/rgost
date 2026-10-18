@@ -13,7 +13,7 @@ use rgost_core::Profile;
 use rgost_core::diag::Diagnostic;
 use rgost_core::ir::Document;
 use rgost_core::metadata::PdfA;
-pub use rgost_core::output::{Paged, RenderError, Renderer};
+pub use rgost_core::output::{Anchor, Paged, RenderError, Renderer};
 use typst::WorldExt;
 use typst::diag::SourceDiagnostic;
 use typst::foundations::{Datetime, Smart};
@@ -67,6 +67,7 @@ impl TypstRenderer {
         }
         match warned.output {
             Ok(document) => Ok(Rendered {
+                anchors: anchors(&document, &TextArea::new(doc, profile)),
                 document,
                 markup: generated.markup,
                 diagnostics,
@@ -103,6 +104,7 @@ pub struct Rendered {
     diagnostics: Vec<Diagnostic>,
     ident: String,
     date: Datetime,
+    anchors: Vec<Anchor>,
 }
 
 impl Paged for Rendered {
@@ -168,6 +170,92 @@ impl Paged for Rendered {
     fn diagnostics(&self) -> &[Diagnostic] {
         &self.diagnostics
     }
+
+    fn anchors(&self) -> &[Anchor] {
+        &self.anchors
+    }
+}
+
+/// Поле набора на листе, пункты: границы подсветки блока.
+struct TextArea {
+    left: f32,
+    right: f32,
+    bottom: f32,
+}
+
+impl TextArea {
+    fn new(doc: &Document<'_>, profile: &Profile) -> Self {
+        let pt = |mm: f64| (mm * 72.0 / 25.4) as f32;
+        let page = &profile.page;
+        if doc.meta.layout.frame.unwrap_or(true) {
+            let (f, t) = (&profile.frame, &profile.text);
+            // Снизу — над основной надписью формы 2а (15 мм).
+            Self {
+                left: pt(f.left.0 + t.inset_horizontal.0),
+                right: pt(page.width.0 - f.right.0 - t.inset_horizontal.0),
+                bottom: pt(page.height.0 - f.bottom.0 - 15.0 - t.inset_vertical.0),
+            }
+        } else {
+            let m = &profile.frameless;
+            Self {
+                left: pt(m.left.0),
+                right: pt(page.width.0 - m.right.0),
+                bottom: pt(page.height.0 - m.bottom.0),
+            }
+        }
+    }
+}
+
+/// Положения меток `rgost-src` (см. `codegen::ANCHOR_LABEL`). Метка заголовка
+/// есть и в содержании — по каждому смещению берётся последняя.
+fn anchors(document: &PagedDocument, area: &TextArea) -> Vec<Anchor> {
+    use typst::foundations::{Label, Selector, Value};
+    use typst::introspection::{Introspector, MetadataElem};
+    use typst::utils::PicoStr;
+
+    let Some(label) = Label::new(PicoStr::intern(codegen::ANCHOR_LABEL)) else {
+        return Vec::new();
+    };
+    let introspector = document.introspector();
+    let mut found: Vec<(usize, usize, f32)> = Vec::new();
+    for content in introspector.query(&Selector::Label(label)) {
+        let Some(meta) = content.to_packed::<MetadataElem>() else {
+            continue;
+        };
+        let Value::Int(offset) = meta.value else {
+            continue;
+        };
+        let Some(pos) = content.location().and_then(|l| introspector.position(l)) else {
+            continue;
+        };
+        let offset = usize::try_from(offset).unwrap_or(0);
+        found.retain(|(o, ..)| *o != offset);
+        found.push((offset, pos.page.get(), pos.point.y.to_pt() as f32));
+    }
+    found.sort_by(|a, b| {
+        (a.1, a.2)
+            .partial_cmp(&(b.1, b.2))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    // Строка начинается чуть выше точки метки: она стоит на линии строки.
+    const LEAD: f32 = 3.0;
+    (0..found.len())
+        .map(|i| {
+            let (offset, page, y) = found[i];
+            let bottom = found
+                .get(i + 1)
+                .filter(|next| next.1 == page && next.2 > y)
+                .map_or(area.bottom, |next| next.2 - LEAD);
+            Anchor {
+                offset,
+                page,
+                top: y - LEAD,
+                bottom: bottom.max(y + LEAD),
+                left: area.left,
+                right: area.right,
+            }
+        })
+        .collect()
 }
 
 impl Rendered {

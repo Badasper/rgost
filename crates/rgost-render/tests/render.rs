@@ -100,3 +100,35 @@ fn footnotes_and_long_table_paginate() {
     );
     assert_eq!(rendered.page_count(), 3);
 }
+
+/// Метки блоков (FR-28): каждый блок эталона найден на своей странице, в
+/// порядке документа, внутри поля набора; заголовок — на странице раздела,
+/// а не в содержании.
+#[test]
+fn anchors_locate_blocks_on_pages() {
+    let demo = manifest("../../tests/reference/document.md");
+    let src = std::fs::read_to_string(&demo).unwrap();
+    let rendered = with_doc(&demo, |doc| {
+        TypstRenderer
+            .render(doc, &Profile::default(), demo.parent().unwrap())
+            .unwrap()
+    });
+    let anchors = rendered.anchors();
+    assert!(anchors.len() > 20, "{}", anchors.len());
+    for a in anchors {
+        assert!(a.top < a.bottom && a.left < a.right, "{a:?}");
+        assert!((1..=rendered.page_count()).contains(&a.page), "{a:?}");
+    }
+    let page_of = |needle: &str| {
+        let offset = src.find(needle).unwrap();
+        rgost_core::output::anchor_at(anchors, offset + 3)
+            .unwrap()
+            .page
+    };
+    // титульный, содержание, раздел 1, раздел 2, приложение, лист регистрации
+    assert_eq!(page_of("# Общие положения"), 3);
+    assert_eq!(page_of("## Состав данных"), 4);
+    assert_eq!(page_of("Используемые порты"), 5);
+    let a = rgost_core::output::anchor_at(anchors, src.find("## Состав данных").unwrap()).unwrap();
+    assert!(a.top < 150.0, "заголовок раздела — вверху листа: {a:?}");
+}

@@ -12,5 +12,5 @@ input_file: crates/rgost-parse/tests/fixtures/labels-duplicate.md
   абзац: Ссылка {@tbl:x→1}.
 
 диагностики:
-10:1: ошибка[label::duplicate]: метка #tbl:x уже определена выше
+8:1: ошибка[label::duplicate]: метка #tbl:x уже определена выше
 13:1: ошибка[label::duplicate]: метка #sec:x уже определена выше

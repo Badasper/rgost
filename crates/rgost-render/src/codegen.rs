@@ -25,6 +25,14 @@ pub struct Generated {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// Метка начала блока исходника: невидимый `metadata` с байтом начала блока.
+/// После вёрстки по ней узнают страницу и место блока (FR-28).
+pub const ANCHOR_LABEL: &str = "rgost-src";
+
+fn anchor(span: Span) -> String {
+    format!("#metadata({})<{ANCHOR_LABEL}>", span.start)
+}
+
 /// Высота строки шрифта относительно кегля; для межстрочного интервала.
 const LINE_HEIGHT_EM: f64 = 1.15;
 
@@ -88,6 +96,7 @@ impl<'a, 'src> Gen<'a, 'src> {
             Block::Paragraph(p) => {
                 self.span = p.span;
                 let text = self.inlines(&p.content);
+                self.out.push_str(&anchor(p.span));
                 self.out.push_str(&text);
                 self.out.push('\n');
             }
@@ -109,7 +118,8 @@ impl<'a, 'src> Gen<'a, 'src> {
                 };
                 let _ = writeln!(
                     self.out,
-                    "#gost-figure(number: {number}, caption: [{caption}])[#{image}]"
+                    "#gost-figure(number: {number}, caption: [{caption}])[{}#{image}]",
+                    anchor(f.span)
                 );
             }
             Block::Formula(f) => {
@@ -124,7 +134,8 @@ impl<'a, 'src> Gen<'a, 'src> {
                 let number = str_lit(&number_text(f.number.as_ref()));
                 let _ = writeln!(
                     self.out,
-                    "#gost-formula(number: {number})[$ {} $]",
+                    "#gost-formula(number: {number})[{}$ {} $]",
+                    anchor(f.span),
                     converted.typst
                 );
             }
@@ -140,7 +151,12 @@ impl<'a, 'src> Gen<'a, 'src> {
                     .as_deref()
                     .map(str_lit)
                     .unwrap_or_else(|| "none".to_owned());
-                let _ = writeln!(self.out, "#code(lang: {lang}, {})", str_lit(&c.text));
+                let _ = writeln!(
+                    self.out,
+                    "{}\n#code(lang: {lang}, {})",
+                    anchor(c.span),
+                    str_lit(&c.text)
+                );
             }
             // Текст сноски выводится там, где на неё ссылаются.
             Block::Footnote(_) => {}
@@ -149,7 +165,9 @@ impl<'a, 'src> Gen<'a, 'src> {
 
     fn section(&mut self, s: &'a Section<'src>, depth: usize) {
         self.span = s.span;
-        let title = self.inlines(&s.title);
+        // Метка уходит и в содержание (копия заголовка) — в `Rendered` берётся
+        // последняя, то есть сам заголовок.
+        let title = format!("{}{}", anchor(s.span), self.inlines(&s.title));
         let new_page = depth == 1 && self.started && self.new_page_sections;
         match s.kind {
             SectionKind::Appendix(status) => {
@@ -196,7 +214,10 @@ impl<'a, 'src> Gen<'a, 'src> {
         for item in &l.items {
             let marker = str_lit(item.marker.as_deref().unwrap_or("-"));
             let (first, rest) = match item.blocks.split_first() {
-                Some((Block::Paragraph(p), rest)) => (self.inlines(&p.content), rest),
+                Some((Block::Paragraph(p), rest)) => (
+                    format!("{}{}", anchor(p.span), self.inlines(&p.content)),
+                    rest,
+                ),
                 _ => (String::new(), item.blocks.as_slice()),
             };
             let _ = writeln!(self.out, "#item({marker}, depth: {depth})[{first}]\n");
@@ -214,8 +235,11 @@ impl<'a, 'src> Gen<'a, 'src> {
         self.span = t.span;
         let number = str_lit(&number_text(t.number.as_ref()));
         let caption = match &t.caption {
-            Some(c) => format!("[{}]", self.inlines(c)),
-            None => "none".to_owned(),
+            Some(c) => format!("[{}{}]", anchor(t.span), self.inlines(c)),
+            None => {
+                let _ = writeln!(self.out, "{}", anchor(t.span));
+                "none".to_owned()
+            }
         };
         let columns = t
             .header
@@ -258,7 +282,12 @@ impl<'a, 'src> Gen<'a, 'src> {
                     std::mem::replace(&mut self.out, saved)
                 }
             };
-            items.push(format!("[{item}]"));
+            let mark = if items.is_empty() {
+                anchor(c.span)
+            } else {
+                String::new()
+            };
+            items.push(format!("[{mark}{item}]"));
         }
         let _ = writeln!(self.out, "#note({})", items.join(", "));
     }

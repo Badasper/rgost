@@ -98,6 +98,27 @@ pub fn line_char_range(text: &str, line: usize) -> (usize, usize) {
     (end, end)
 }
 
+/// Байт текста, на который указывает позиция курсора в символах.
+pub fn char_to_byte(text: &str, chars: usize) -> usize {
+    text.char_indices()
+        .nth(chars)
+        .map_or(text.len(), |(byte, _)| byte)
+}
+
+/// Прямоугольник блока на картинке страницы: `scale` — пикселей окна на
+/// пункт, `origin` — левый верхний угол картинки. Возвращает
+/// `(x0, y0, x1, y1)` в координатах окна.
+pub fn anchor_rect(anchor: &rgost::Anchor, origin: (f32, f32), scale: f32) -> (f32, f32, f32, f32) {
+    // Поля чуть шире набора, чтобы подсветка не резала первую букву.
+    let pad = 4.0;
+    (
+        origin.0 + (anchor.left - pad) * scale,
+        origin.1 + anchor.top * scale,
+        origin.0 + (anchor.right + pad) * scale,
+        origin.1 + anchor.bottom * scale,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,6 +162,29 @@ mod tests {
         assert_eq!(line_char_range(text, 1), (0, 6));
         assert_eq!(line_char_range(text, 2), (7, 20));
         assert_eq!(line_char_range(text, 9), (27, 27));
+    }
+
+    #[test]
+    fn cursor_chars_become_bytes() {
+        let text = "аб\ncd";
+        assert_eq!(char_to_byte(text, 0), 0);
+        assert_eq!(char_to_byte(text, 1), 2, "кириллица — два байта");
+        assert_eq!(char_to_byte(text, 3), 5);
+        assert_eq!(char_to_byte(text, 99), text.len());
+    }
+
+    #[test]
+    fn anchor_scales_to_window() {
+        let a = rgost::Anchor {
+            offset: 0,
+            page: 1,
+            top: 100.0,
+            bottom: 150.0,
+            left: 70.0,
+            right: 560.0,
+        };
+        let (x0, y0, x1, y1) = anchor_rect(&a, (10.0, 20.0), 0.5);
+        assert_eq!((x0, y0, x1, y1), (43.0, 70.0, 292.0, 95.0));
     }
 
     #[test]

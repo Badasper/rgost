@@ -657,6 +657,11 @@ pub fn attach_captions<'src>(
             Some(table) => {
                 table.caption = Some(caption.content);
                 table.label = caption.label;
+                // Таблица в исходнике начинается с подписи (или кончается ею).
+                table.span = Span::new(
+                    table.span.start.min(caption.span.start),
+                    table.span.end.max(caption.span.end),
+                );
             }
             None => {
                 diags.push(Diagnostic::warning(

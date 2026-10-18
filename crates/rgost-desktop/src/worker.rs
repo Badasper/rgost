@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Instant;
 
-use rgost::{CheckReport, Engine, Pixels};
+use rgost::{Anchor, CheckReport, Engine, Pixels};
 
 /// Разрешение страниц в окне, пикселей на дюйм.
 pub const PPI: f32 = 110.0;
@@ -35,6 +35,8 @@ pub enum Event {
         pages: usize,
         /// Замечания.
         report: CheckReport,
+        /// Где на страницах блоки исходника.
+        anchors: Vec<Anchor>,
         /// Время вёрстки, мс.
         elapsed_ms: u128,
     },
@@ -120,6 +122,7 @@ fn run(
                     revision: job.revision,
                     pages,
                     report: preview.report,
+                    anchors: preview.paged.anchors().to_vec(),
                     elapsed_ms: started.elapsed().as_millis(),
                 });
                 wake();

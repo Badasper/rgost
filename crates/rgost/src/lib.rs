@@ -21,7 +21,7 @@ pub use rgost_core::{Mm, Profile, ProfileError, Pt};
 
 use rgost_core::ir::Document;
 use rgost_core::output::Renderer;
-pub use rgost_core::output::{Paged, Pixels};
+pub use rgost_core::output::{Anchor, Paged, Pixels, anchor_at};
 use rgost_layout::NativeRenderer;
 use rgost_render::TypstRenderer;
 

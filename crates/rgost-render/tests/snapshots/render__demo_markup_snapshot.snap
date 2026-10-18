@@ -26,94 +26,94 @@ expression: markup
   year: 2026,
 )
 
-#toc(new-page: false)[Содержание]
+#toc(new-page: false)[#metadata(378)<rgost-src>Содержание]
 
 
-#section(level: 1, new-page: true)[1 Общие положения]
+#section(level: 1, new-page: true)[1 #metadata(416)<rgost-src>Общие положения]
 
-#section(level: 2, new-page: false)[1.1 Наименование системы]
+#section(level: 2, new-page: false)[1.1 #metadata(449)<rgost-src>Наименование системы]
 
-Полное наименование — «Система учёта заказов». Требования к составу данных приведены в таблице 1, структура — на рисунке 1.
-
-
-#section(level: 2, new-page: false)[1.2 Основания для разработки]
-
-Работы выполняют на основании договора#footnote[Договор № 42 от 01.09.2026.];.
+#metadata(505)<rgost-src>Полное наименование — «Система учёта заказов». Требования к составу данных приведены в таблице 1, структура — на рисунке 1.
 
 
+#section(level: 2, new-page: false)[1.2 #metadata(752)<rgost-src>Основания для разработки]
+
+#metadata(803)<rgost-src>Работы выполняют на основании договора#footnote[#metadata(892)<rgost-src>Договор № 42 от 01.09.2026.];.
 
 
-#section(level: 1, new-page: true)[2 Требования к системе]
 
-#section(level: 2, new-page: false)[2.1 Состав данных]
+
+#section(level: 1, new-page: true)[2 #metadata(932)<rgost-src>Требования к системе]
+
+#section(level: 2, new-page: false)[2.1 #metadata(974)<rgost-src>Состав данных]
 
 #gost-table(
   number: "1",
-  caption: [Перечень полей заказа],
+  caption: [#metadata(1004)<rgost-src>Перечень полей заказа],
   columns: 3,
   header: ([Поле],[Тип],[Обязательное],),
   rows: (([Номер],[Строка],[Да],),([Сумма],[Число],[Да],),),
 )
 
-Система должна поддерживать следующие операции:
+#metadata(1256)<rgost-src>Система должна поддерживать следующие операции:
 
-#item("а)", depth: 0)[создание заказа;]
+#item("а)", depth: 0)[#metadata(1350)<rgost-src>создание заказа;]
 
-#item("б)", depth: 0)[изменение заказа:]
+#item("б)", depth: 0)[#metadata(1384)<rgost-src>изменение заказа:]
 
-#item("1)", depth: 1)[до оплаты — без ограничений;]
+#item("1)", depth: 1)[#metadata(1423)<rgost-src>до оплаты — без ограничений;]
 
-#item("2)", depth: 1)[после оплаты — только статуса;]
-
-
-#item("в)", depth: 0)[отмена заказа.]
+#item("2)", depth: 1)[#metadata(1482)<rgost-src>после оплаты — только статуса;]
 
 
-Дополнительно обеспечивают:
-
-#item("-", depth: 0)[журналирование действий;]
-
-#item("-", depth: 0)[резервное копирование.]
+#item("в)", depth: 0)[#metadata(1542)<rgost-src>отмена заказа.]
 
 
+#metadata(1570)<rgost-src>Дополнительно обеспечивают:
 
-#section(level: 2, new-page: false)[2.2 Расчёт стоимости]
+#item("-", depth: 0)[#metadata(1626)<rgost-src>журналирование действий;]
 
-Стоимость заказа рассчитывают по формуле (1).
+#item("-", depth: 0)[#metadata(1675)<rgost-src>резервное копирование.]
 
-#gost-formula(number: "1")[$ C = sum_(i=1)^n p_i q_i $]
+
+
+#section(level: 2, new-page: false)[2.2 #metadata(1719)<rgost-src>Расчёт стоимости]
+
+#metadata(1755)<rgost-src>Стоимость заказа рассчитывают по формуле (1).
+
+#gost-formula(number: "1")[#metadata(1843)<rgost-src>$ C = sum_(i=1)^n p_i q_i $]
 
 #gost-where[
-где $p_i$ — цена позиции, руб.;
+#metadata(1898)<rgost-src>где $p_i$ — цена позиции, руб.;
 
-$q_i$ — количество, шт.
+#metadata(1950)<rgost-src>$q_i$ — количество, шт.
 
 ]
 
-#note([Скидки в формуле (1) не учитываются.])
+#note([#metadata(1993)<rgost-src>Скидки в формуле (1) не учитываются.])
 
-#gost-figure(number: "1", caption: [Структурная схема системы])[#image("img/scheme.svg", width: 75%)]
+#gost-figure(number: "1", caption: [Структурная схема системы])[#metadata(2076)<rgost-src>#image("img/scheme.svg", width: 75%)]
 
-Подробная схема приведена в приложении А, см. также 1.1.
+#metadata(2158)<rgost-src>Подробная схема приведена в приложении А, см. также 1.1.
 
 
 
-#appendix("А", "обязательное", [Схемы подключения])
+#appendix("А", "обязательное", [#metadata(2274)<rgost-src>Схемы подключения])
 
-#section(level: 2, new-page: false)[А.1 Общая схема]
+#section(level: 2, new-page: false)[А.1 #metadata(2368)<rgost-src>Общая схема]
 
-Используемые порты приведены в таблице А.1.
+#metadata(2394)<rgost-src>Используемые порты приведены в таблице А.1.
 
 #gost-table(
   number: "А.1",
-  caption: [Порты подключения],
+  caption: [#metadata(2480)<rgost-src>Порты подключения],
   columns: 2,
   header: ([Порт],[Назначение],),
   rows: (([443],[HTTPS],),),
 )
 
-#gost-formula(number: "А.1")[$ t = s slash v $]
+#gost-formula(number: "А.1")[#metadata(2616)<rgost-src>$ t = s slash v $]
 
 
 
-#change-log(new-page: true)[Лист регистрации изменений]
+#change-log(new-page: true)[#metadata(2633)<rgost-src>Лист регистрации изменений]
