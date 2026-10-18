@@ -93,6 +93,17 @@ enum Command {
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
+    /// Импортировать .docx из Word или LibreOffice в исходник rgost
+    Import {
+        /// Файл .docx
+        input: PathBuf,
+        /// Каталог для document.md и img/ (по умолчанию — рядом, по имени файла)
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Перезаписать существующий document.md
+        #[arg(long)]
+        force: bool,
+    },
     /// Сохранить страницу документа в PNG
     RenderPage {
         /// Исходник документа
@@ -274,6 +285,23 @@ fn run(command: Command) -> Result<()> {
             let report = rgost::export_docx(&input, output.as_deref()).into_diagnostic()?;
             eprint!("{}", report.diagnostics);
             eprintln!("готово: {}", report.path.display());
+            Ok(())
+        }
+        Command::Import {
+            input,
+            output,
+            force,
+        } => {
+            let report = rgost::import_docx(&input, output.as_deref(), force).into_diagnostic()?;
+            eprint!("{}", report.diagnostics);
+            eprintln!(
+                "создан {} (рисунков: {}); check: ошибок {}, предупреждений {}",
+                report.path.display(),
+                report.images,
+                report.errors,
+                report.warnings
+            );
+            eprintln!("дальше: rgost check {}", report.path.display());
             Ok(())
         }
         Command::RenderPage {

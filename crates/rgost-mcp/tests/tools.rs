@@ -51,6 +51,7 @@ async fn lists_all_tools() {
             "check",
             "dump_ir",
             "export_docx",
+            "import_docx",
             "init",
             "profile",
             "render_page",
@@ -194,6 +195,45 @@ async fn build_and_render_page_demo() {
     let missing = call(&client, "render_page", json!({ "input": demo, "page": 99 })).await;
     assert_eq!(missing.is_error, Some(true));
     assert_eq!(text(&missing), "в документе 6 стр., страницы 99 нет");
+}
+
+/// export_docx → import_docx: исходник возвращается и проходит check.
+#[tokio::test]
+async fn export_then_import_docx() {
+    let client = connect().await;
+    let demo = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/reference/document.md"
+    );
+    let base = std::env::temp_dir().join(format!("rgost-mcp-docx-{}", std::process::id()));
+    let docx = base.with_extension("docx");
+    let exported = call(
+        &client,
+        "export_docx",
+        json!({ "input": demo, "output": docx.to_str().unwrap() }),
+    )
+    .await;
+    assert_ne!(exported.is_error, Some(true), "{}", text(&exported));
+
+    let args = json!({ "input": docx.to_str().unwrap(), "output_dir": base.to_str().unwrap() });
+    let imported = call(&client, "import_docx", args.clone()).await;
+    assert_ne!(imported.is_error, Some(true), "{}", text(&imported));
+    assert!(
+        text(&imported).contains("рисунков: 1"),
+        "{}",
+        text(&imported)
+    );
+    assert!(
+        text(&imported).contains("check: ошибок 0"),
+        "{}",
+        text(&imported)
+    );
+    assert!(base.join("img/image1.png").exists());
+
+    let again = call(&client, "import_docx", args).await;
+    assert_eq!(again.is_error, Some(true), "без force не перезаписывает");
+    let _ = std::fs::remove_dir_all(&base);
+    let _ = std::fs::remove_file(&docx);
 }
 
 #[tokio::test]

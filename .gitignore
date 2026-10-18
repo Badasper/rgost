@@ -1,3 +1,6 @@
 /target
 *.pdf
 !docs/**/*.pdf
+# Выгрузки и чужие документы для проверки импорта
+examples/**/*.docx
+.DS_Store

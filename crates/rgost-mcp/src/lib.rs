@@ -82,6 +82,18 @@ pub struct BuildParams {
     pub engine: Option<String>,
 }
 
+/// Параметры инструмента `import_docx`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ImportParams {
+    /// Путь к .docx.
+    pub input: String,
+    /// Каталог для document.md и img/. По умолчанию — рядом с .docx, по имени файла.
+    pub output_dir: Option<String>,
+    /// Перезаписать существующий document.md.
+    #[serde(default)]
+    pub force: bool,
+}
+
 /// Параметры инструмента `render_page`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct RenderPageParams {
@@ -222,6 +234,29 @@ impl RgostServer {
                 vec![ContentBlock::text(format!(
                     "DOCX: {}\n{}",
                     report.path.display(),
+                    report.diagnostics
+                ))]
+            },
+        ))
+    }
+
+    /// Импортирует .docx из Word или LibreOffice в document.md и img/: путь,
+    /// что перенеслось с догадками и итог check получившегося документа.
+    #[tool(name = "import_docx")]
+    async fn import_docx(
+        &self,
+        Parameters(p): Parameters<ImportParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let dir = p.output_dir.map(PathBuf::from);
+        Ok(respond(
+            rgost::import_docx(Path::new(&p.input), dir.as_deref(), p.force),
+            |report| {
+                vec![ContentBlock::text(format!(
+                    "MD: {}\nрисунков: {}\ncheck: ошибок {}, предупреждений {}\n{}",
+                    report.path.display(),
+                    report.images,
+                    report.errors,
+                    report.warnings,
                     report.diagnostics
                 ))]
             },

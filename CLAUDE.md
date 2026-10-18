@@ -18,7 +18,7 @@ Rust, поэтому код пишем идиоматично и без срез
 | `rgost-mcp` | MCP-сервер поверх фасада |
 | `rgost-edit` | `rgost edit`: редактор в браузере, axum + WebSocket (docs/editor.md) |
 | `rgost-desktop` | `rgost desktop`: окно на egui без браузера (docs/editor.md) |
-| `rgost-docx` | `rgost export`: .docx для Word и LibreOffice, WordprocessingML вручную |
+| `rgost-docx` | `rgost export` и `rgost import`: .docx для Word и LibreOffice, WordprocessingML вручную |
 | `rgost-cli` | Бинарник `rgost` |
 
 Общий интерфейс движков — трейты `Renderer`/`Paged` в `crates/rgost-core/src/output.rs`.
@@ -89,6 +89,17 @@ rgost desktop <doc.md>` — окно само сохранит PNG и закро
 (текст) и `qlmanage -t -s 1200 -o <dir> doc.docx` (миниатюра первой страницы через Quick Look —
 без колонтитулов). Рамку и основные надписи видно только в Word или LibreOffice. Тесты пакета —
 `crates/rgost-docx/tests/export.rs` (корректность каждого XML, ключевые части, воспроизводимость).
+
+## Импорт из Word
+
+`rgost import doc.docx -o каталог` (MCP: `import_docx`). Модуль — `crates/rgost-docx/src/import/`:
+`package.rs` читает WordprocessingML в модель (абзацы, таблицы, поля, стили, нумерация списков),
+`markdown.rs` угадывает по ней структуру и ссылки, `omml.rs` переводит формулы Word в LaTeX.
+Новая эвристика — образец в `markdown.rs` и случай в «чужом» документе
+`crates/rgost-docx/tests/import.rs` (снимки рядом, читать глазами после `INSTA_UPDATE=always`).
+Круговой тест FR-37 там же: экспорт эталона → импорт → тот же IR и пустой отчёт.
+Проверка на живом документе: импорт → `check` (итог печатается сразу) → `render_page` пары страниц.
+Реальные `.docx` в `examples/` не коммитим (в `.gitignore`): там бывают личные данные.
 
 ## Snapshot-тесты парсера
 

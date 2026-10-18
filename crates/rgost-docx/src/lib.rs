@@ -1,11 +1,13 @@
-//! Экспорт документа rgost в `.docx` (Word, LibreOffice) — PRD, 6.7, M7.
+//! Обмен с Word и LibreOffice через `.docx` — PRD, 6.7, M7.
 //!
-//! Пакет пишется вручную: WordprocessingML в zip. Оформление — стилями по
-//! профилю ГОСТ ([`styles`]), тело — [`body`], рамка и основные надписи —
-//! колонтитулами ([`frame`]).
+//! Экспорт: пакет пишется вручную, WordprocessingML в zip. Оформление — стилями
+//! по профилю ГОСТ ([`styles`]), тело — [`body`], рамка и основные надписи —
+//! колонтитулами ([`frame`]). Импорт — [`import()`]: структура и текст из
+//! чужого `.docx` в исходник rgost.
 
 mod body;
 mod frame;
+mod import;
 mod styles;
 mod xml;
 
@@ -18,6 +20,7 @@ use rgost_core::ir::Document;
 use zip::write::SimpleFileOptions;
 
 pub use body::image_size;
+pub use import::{ImportError, Imported, import};
 
 /// Ошибка экспорта.
 #[derive(Debug, thiserror::Error)]

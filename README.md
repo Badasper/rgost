@@ -23,6 +23,11 @@
 - **Экспорт в Word** (.docx): стили по профилю ГОСТ, рамка и основные
   надписи в колонтитулах, поля содержания и номеров листов. Открывается
   в MS Word и LibreOffice.
+- **Импорт из Word** (.docx → Markdown): заголовки, списки, таблицы
+  (в том числе разбитые на «Продолжение таблицы»), рисунки, сноски, формулы
+  редактора Word; ручные номера убираются, «в таблице 3» становится ссылкой,
+  обозначение и подписи берутся из основной надписи или титульного листа.
+  Что не перенеслось — в отчёте с номером абзаца.
 - **Редакторы с живым предпросмотром:** в браузере (`edit`) и десктопный
   без браузера (`desktop`, egui). Картинки вставляются из буфера обмена
   по Cmd+V / Ctrl+V — файл сохраняется в `img/`, ссылка вставляется в текст.
@@ -65,6 +70,13 @@ make check DOC=мой-документ/document.md
 make pdf DOC=мой-документ/document.md
 ```
 
+Документ из Word переводится в исходник rgost одной командой, затем
+проверяется и собирается как обычно:
+
+```bash
+make import DOCX=отчёт.docx OUT=отчёт
+```
+
 Демо — руководство по эксплуатации метеостанции с рисунками, таблицами,
 формулой и приложением: [examples/demo/document.md](examples/demo/document.md).
 Цели `make` по умолчанию работают с ним:
@@ -88,6 +100,7 @@ make desktop
 | `check` | Проверка по ГОСТ | `DOC`, `FORMAT=human\|json` |
 | `pdf` | Сборка PDF | `DOC`, `OUT`, `PDF_A=2b\|2u\|3b`, `FORCE=1`, `ENGINE` |
 | `export` | Экспорт в .docx | `DOC`, `OUT` |
+| `import` | Импорт .docx в исходник | `DOCX`, `OUT` (каталог), `FORCE=1` |
 | `page` | Страница в PNG | `DOC`, `PAGE`, `PPI`, `OUT`, `ENGINE` |
 | `watch` | Пересборка PDF при сохранении | `DOC`, `OUT` |
 | `edit` | Редактор в браузере | `DOC`, `PORT`, `ENGINE` |
@@ -110,6 +123,7 @@ make desktop
 | `rgost check <INPUT>` | `--format human\|json`; код возврата 1 при ошибках |
 | `rgost build <INPUT>` | `-o <PDF>`, `--force`, `--pdf-a 2b\|2u\|3b`, `--engine typst\|native` |
 | `rgost export <INPUT>` | `-o <DOCX>` |
+| `rgost import <DOCX>` | `-o <каталог>` (по умолчанию — рядом, по имени файла), `--force` |
 | `rgost render-page <INPUT>` | `--page N`, `--ppi N`, `-o <PNG>`, `--engine` |
 | `rgost watch <INPUT>` | `-o <PDF>` |
 | `rgost edit <INPUT>` | `--port N`, `--no-open`, `--engine` |
@@ -171,7 +185,7 @@ Cargo workspace, Rust edition 2024:
 | `rgost-fonts` | встроенные шрифты |
 | `rgost-render` | вёрстка через Typst, PDF/A |
 | `rgost-layout` | собственный движок вёрстки |
-| `rgost-docx` | экспорт в .docx |
+| `rgost-docx` | экспорт и импорт .docx |
 | `rgost` | фасад: каждая команда CLI и инструмент MCP — одна функция |
 | `rgost-cli`, `rgost-mcp`, `rgost-edit`, `rgost-desktop` | интерфейсы |
 

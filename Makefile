@@ -23,6 +23,8 @@ FORMAT  ?= human
 # Вид и каталог нового документа для make init.
 KIND    ?= ТЗ
 DIR     ?= новый-документ
+# Файл Word для make import.
+DOCX    ?=
 # Порт редактора make edit (0 — любой свободный).
 PORT    ?= 0
 # TOML-профиль для make profile; пусто — встроенный ГОСТ Р 2.105-2019.
@@ -33,7 +35,7 @@ RELEASE ?=
 RGOST := cargo run -q $(if $(RELEASE),--release) -p rgost-cli --
 
 .DEFAULT_GOAL := help
-.PHONY: help init check pdf export page watch edit desktop mcp rules profile typst ir \
+.PHONY: help init check pdf export import page watch edit desktop mcp rules profile typst ir \
         bin release install test test-update fmt fmt-check clippy lint ci clean
 
 ## Документ
@@ -49,6 +51,10 @@ pdf: ## Собрать PDF из DOC: OUT=файл.pdf PDF_A=2b FORCE=1 ENGINE=na
 
 export: ## Экспортировать DOC в .docx (Word, LibreOffice): OUT=файл.docx
 	$(RGOST) export $(DOC) $(if $(OUT),-o $(OUT))
+
+import: ## Импортировать .docx в исходник: DOCX=файл.docx OUT=каталог FORCE=1
+	@test -n "$(DOCX)" || { echo "укажите файл: make import DOCX=файл.docx"; exit 2; }
+	$(RGOST) import "$(DOCX)" $(if $(OUT),-o $(OUT)) $(if $(FORCE),--force)
 
 page: ## Страница DOC в PNG: PAGE=3 PPI=150 OUT=page.png ENGINE=native
 	$(RGOST) render-page $(DOC) --page $(PAGE) --ppi $(PPI) --engine $(ENGINE) -o $(if $(OUT),$(OUT),page-$(PAGE).png)

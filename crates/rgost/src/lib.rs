@@ -73,7 +73,7 @@ pub enum Error {
         source: std::io::Error,
     },
     /// Файл уже существует, перезаписывать его нельзя.
-    #[error("{0} уже существует — rgost init не перезаписывает файлы")]
+    #[error("{0} уже существует — rgost не перезаписывает файлы (у import есть --force)")]
     Exists(PathBuf),
     /// Не удалось записать файл.
     #[error("не удалось записать {path}")]
@@ -96,6 +96,15 @@ pub enum Error {
     /// Ошибка экспорта в .docx.
     #[error(transparent)]
     Docx(#[from] rgost_docx::ExportError),
+    /// Файл .docx не прочитался.
+    #[error("не удалось импортировать {path}")]
+    Import {
+        /// Путь к .docx.
+        path: PathBuf,
+        /// Исходная ошибка.
+        #[source]
+        source: rgost_docx::ImportError,
+    },
     /// Файл профиля не разобрался.
     #[error("ошибка в профиле {path}")]
     Profile {
@@ -288,6 +297,79 @@ pub fn export_docx(input: &Path, output: Option<&Path>) -> Result<ExportReport> 
             path,
             diagnostics: format_diagnostics(input, src, &diags),
         })
+    })
+}
+
+/// Итог импорта из .docx.
+#[derive(Debug, Clone)]
+pub struct ImportReport {
+    /// Созданный исходник.
+    pub path: PathBuf,
+    /// Сколько рисунков сохранено в `img/`.
+    pub images: usize,
+    /// Что не перенеслось или перенеслось с догадками (FR-34), по строке на замечание.
+    pub diagnostics: String,
+    /// Ошибок `check` в получившемся документе.
+    pub errors: usize,
+    /// Предупреждений `check` в получившемся документе.
+    pub warnings: usize,
+}
+
+/// Импортирует .docx (Word, LibreOffice) в `dir/document.md` и `dir/img/`
+/// (PRD, FR-31–34). По умолчанию `dir` — каталог с именем файла рядом с ним.
+/// Существующий `document.md` перезаписывается только с `force`.
+pub fn import_docx(input: &Path, dir: Option<&Path>, force: bool) -> Result<ImportReport> {
+    let bytes = std::fs::read(input).map_err(|source| Error::Io {
+        path: input.to_owned(),
+        source,
+    })?;
+    let imported = rgost_docx::import(&bytes).map_err(|source| Error::Import {
+        path: input.to_owned(),
+        source,
+    })?;
+    let dir = dir
+        .map(Path::to_owned)
+        .unwrap_or_else(|| input.with_extension(""));
+    let path = dir.join(init::DOCUMENT_FILE);
+    if path.exists() && !force {
+        return Err(Error::Exists(path));
+    }
+    let write = |file: &Path, bytes: &[u8]| {
+        if let Some(parent) = file.parent() {
+            std::fs::create_dir_all(parent).map_err(|source| Error::Write {
+                path: parent.to_owned(),
+                source,
+            })?;
+        }
+        std::fs::write(file, bytes).map_err(|source| Error::Write {
+            path: file.to_owned(),
+            source,
+        })
+    };
+    for (name, bytes) in &imported.images {
+        write(&dir.join(name), bytes)?;
+    }
+    write(&path, imported.markdown.as_bytes())?;
+    let diagnostics = imported
+        .diagnostics
+        .iter()
+        .map(|d| {
+            format!(
+                "{}: {}[{}]: {}\n",
+                input.display(),
+                d.severity,
+                d.code,
+                d.message
+            )
+        })
+        .collect();
+    let checked = check(&path)?;
+    Ok(ImportReport {
+        path,
+        images: imported.images.len(),
+        diagnostics,
+        errors: checked.errors(),
+        warnings: checked.warnings(),
     })
 }
 

@@ -4394,7 +4394,9 @@ dependencies = [
 name = "rgost-docx"
 version = "0.1.0"
 dependencies = [
+ "insta",
  "quick-xml 0.38.4",
+ "regex",
  "resvg",
  "rgost-core",
  "rgost-fonts",
