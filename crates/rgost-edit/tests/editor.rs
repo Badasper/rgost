@@ -106,5 +106,24 @@ async fn edit_check_render_save() {
     next_of(&mut ws, "saved").await;
     assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
 
+    // Вставка картинки: файл в img/, в ответе — абзац Markdown.
+    let png = b"\x89PNG\r\n\x1a\nfake";
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let head = format!(
+        "POST /paste HTTP/1.1\r\nHost: localhost\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        png.len()
+    );
+    stream.write_all(head.as_bytes()).await.unwrap();
+    stream.write_all(png).await.unwrap();
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).await.unwrap();
+    let reply = String::from_utf8_lossy(&raw);
+    assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+    let body: Value = serde_json::from_str(reply.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+    let rel = body["path"].as_str().unwrap();
+    assert!(rel.starts_with("img/pasted-"));
+    assert_eq!(std::fs::read(dir.join(rel)).unwrap(), png);
+    assert_eq!(body["markdown"], format!("![Описание рисунка]({rel})"));
+
     let _ = std::fs::remove_dir_all(&dir);
 }

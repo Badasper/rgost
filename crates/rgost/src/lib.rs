@@ -5,10 +5,14 @@
 //! пользователь.
 
 mod init;
+mod paste;
 
 use std::path::{Path, PathBuf};
 
 pub use init::{DOCUMENT_FILE, DocKind, init, skeleton};
+pub use paste::{
+    IMAGE_DIR, PLACEHOLDER_CAPTION, PastedImage, image_extension, insert_block, save_pasted_image,
+};
 
 pub use rgost_core::diag::{Allow, Diagnostic, LineIndex, Severity};
 pub use rgost_core::metadata::PdfA;

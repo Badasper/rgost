@@ -209,6 +209,34 @@ text.addEventListener("input", () => {
   timer = setTimeout(() => send({ type: "edit", text: text.value }), DEBOUNCE);
 });
 
+// Вставка картинки из буфера обмена: файл уходит на сервер (img/ рядом с документом),
+// в текст на место курсора встаёт абзац ![Описание рисунка](img/…).
+text.addEventListener("paste", async (e) => {
+  const item = [...(e.clipboardData?.items ?? [])].find((i) => i.kind === "file" && i.type.startsWith("image/"));
+  if (!item) return; // обычный текст вставляется как всегда
+  e.preventDefault();
+  const file = item.getAsFile();
+  const res = await fetch("/paste", { method: "POST", headers: { "Content-Type": file.type }, body: file });
+  if (!res.ok) {
+    $("failed-text").textContent = await res.text();
+    $("failed").classList.add("show");
+    return;
+  }
+  const { markdown } = await res.json();
+  insertBlock(markdown);
+});
+
+// Вставляет блок отдельным абзацем: с пустыми строками до и после.
+function insertBlock(block) {
+  const at = text.selectionStart, before = text.value.slice(0, at), after = text.value.slice(text.selectionEnd);
+  const lead = before === "" || before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
+  const trail = after === "" || after.startsWith("\n") ? "\n" : "\n\n";
+  text.value = before + lead + block + trail + after;
+  const cursor = (before + lead + block).length;
+  text.setSelectionRange(cursor, cursor);
+  text.dispatchEvent(new Event("input"));
+}
+
 function save() { clearTimeout(timer); send({ type: "edit", text: text.value }); send({ type: "save" }); }
 $("save").addEventListener("click", save);
 document.addEventListener("keydown", (e) => {

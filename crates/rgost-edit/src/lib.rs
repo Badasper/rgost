@@ -9,11 +9,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::Router;
+use axum::body::Bytes;
+use axum::extract::DefaultBodyLimit;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
+use axum::http::HeaderMap;
 use axum::http::{StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 
 pub use protocol::{ClientMsg, ServerMsg};
 use state::Shared;
@@ -75,6 +78,9 @@ impl Editor {
             .route("/", get(index))
             .route("/ws", get(ws))
             .route("/page/{revision}/{file}", get(page))
+            .route("/paste", post(paste))
+            // Снимки экрана бывают по нескольку мегабайт.
+            .layer(DefaultBodyLimit::max(32 * 1024 * 1024))
             .with_state(shared);
         // Только локальный адрес: редактор открывает доступ к файлам на диске.
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", opts.port))
@@ -133,6 +139,31 @@ async fn page(
         )
             .into_response(),
         Ok(Err(msg)) => (StatusCode::GONE, msg).into_response(),
+        Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
+    }
+}
+
+/// `POST /paste`: картинка из буфера обмена → файл в `img/` рядом с документом.
+/// Ответ — JSON `{"markdown": "![…](img/…)", "path": "img/…"}`.
+async fn paste(State(shared): State<Arc<Shared>>, headers: HeaderMap, body: Bytes) -> Response {
+    let mime = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let Some(ext) = rgost::image_extension(mime) else {
+        let msg = format!("формат {mime} не поддерживается: вставьте PNG, JPEG, GIF или SVG");
+        return (StatusCode::UNSUPPORTED_MEDIA_TYPE, msg).into_response();
+    };
+    let doc = shared.path.clone();
+    let saved =
+        tokio::task::spawn_blocking(move || rgost::save_pasted_image(&doc, &body, ext)).await;
+    match saved {
+        Ok(Ok(img)) => axum::Json(serde_json::json!({
+            "markdown": img.markdown,
+            "path": img.relative,
+        }))
+        .into_response(),
+        Ok(Err(err)) => (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
         Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
     }
 }

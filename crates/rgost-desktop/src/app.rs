@@ -213,6 +213,48 @@ impl App {
         }
     }
 
+    /// Cmd/Ctrl+V с картинкой в буфере: egui присылает `PasteImage`. Картинка
+    /// сохраняется в `img/` рядом с документом, на место курсора встаёт абзац
+    /// `![Описание рисунка](img/…)`.
+    fn paste_images(&mut self, ctx: &egui::Context) {
+        for image in pasted_images(ctx) {
+            let Some(doc_path) = self.doc.path.clone() else {
+                self.error =
+                    Some("сначала откройте документ: картинка сохраняется рядом с ним".into());
+                continue;
+            };
+            let Some(png) = encode_png(&image) else {
+                self.error = Some("не удалось закодировать картинку из буфера".into());
+                continue;
+            };
+            match rgost::save_pasted_image(&doc_path, &png, "png") {
+                Ok(saved) => self.insert_at_cursor(ctx, &saved.markdown),
+                Err(err) => self.error = Some(format!("не удалось сохранить картинку: {err}")),
+            }
+        }
+    }
+
+    /// Вставляет абзац на место курсора редактора и ставит курсор за него.
+    fn insert_at_cursor(&mut self, ctx: &egui::Context, block: &str) {
+        let id = Id::unique(TEXT_ID);
+        let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+        let at = state
+            .cursor
+            .char_range()
+            .map(|r| r.primary.index.0)
+            .unwrap_or_else(|| self.doc.text.chars().count());
+        let (text, cursor) = rgost::insert_block(&self.doc.text, at, block);
+        self.doc.text = text;
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::one(
+                egui::text::CCursor::new(cursor),
+            )));
+        state.store(ctx, id);
+        self.pending_since = Some(Instant::now());
+        self.error = None;
+    }
+
     /// Отладочный снимок окна (см. поле `screenshot`).
     fn debug_screenshot(&mut self, ctx: &egui::Context) {
         let Some((path, started, requested)) = &mut self.screenshot else {
@@ -487,6 +529,28 @@ impl App {
     }
 }
 
+/// Картинки, вставленные в этом кадре (Cmd/Ctrl+V с картинкой в буфере).
+fn pasted_images(ctx: &egui::Context) -> Vec<std::sync::Arc<ColorImage>> {
+    ctx.input(|i| {
+        i.events
+            .iter()
+            .filter_map(|e| match e {
+                egui::Event::PasteImage(image) => Some(image.clone()),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+/// PNG из картинки egui (premultiplied RGBA — как и у tiny-skia).
+fn encode_png(image: &ColorImage) -> Option<Vec<u8>> {
+    let [w, h] = image.size;
+    let size = tiny_skia::IntSize::from_wh(w as u32, h as u32)?;
+    tiny_skia::Pixmap::from_vec(image.as_raw().to_vec(), size)?
+        .encode_png()
+        .ok()
+}
+
 /// Подпись сочетания клавиш без символа ⌘ (его нет во встроенных шрифтах).
 fn shortcut(key: &str) -> String {
     if cfg!(target_os = "macos") {
@@ -507,6 +571,7 @@ fn warn_color(ui: &egui::Ui) -> Color32 {
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll(ctx);
+        self.paste_images(ctx);
         self.shortcuts(ctx);
         self.debug_screenshot(ctx);
         ctx.send_viewport_cmd(ViewportCommand::Title(self.doc.title()));
@@ -536,5 +601,27 @@ impl eframe::App for App {
             )
             .show(ui, |ui| self.pages(ui));
         self.confirm_close(&ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paste_image_event_is_picked_up_and_encoded() {
+        let ctx = egui::Context::default();
+        let image = std::sync::Arc::new(ColorImage::filled([4, 2], Color32::RED));
+        let input = egui::RawInput {
+            events: vec![egui::Event::PasteImage(image)],
+            ..Default::default()
+        };
+        let mut found = Vec::new();
+        let mut output = ctx.run_ui(input, |ui| found = pasted_images(ui.ctx()));
+        // Без рендера атлас шрифтов из кадра не применяется — сбрасываем явно.
+        output.textures_delta.clear();
+        assert_eq!(found.len(), 1);
+        let png = encode_png(&found[0]).expect("кодируется");
+        assert!(png.starts_with(b"\x89PNG"));
     }
 }
