@@ -105,41 +105,6 @@ pub fn char_to_byte(text: &str, chars: usize) -> usize {
         .map_or(text.len(), |(byte, _)| byte)
 }
 
-/// Символ текста для байта `byte`; байт внутри символа или за концом текста
-/// (текст правили после вёрстки) сдвигается назад до границы.
-pub fn byte_to_char(text: &str, byte: usize) -> usize {
-    let mut byte = byte.min(text.len());
-    while !text.is_char_boundary(byte) {
-        byte -= 1;
-    }
-    text[..byte].chars().count()
-}
-
-/// Исходник блока в символах: от его начала до начала следующего блока, без
-/// хвостовых пробелов и пустых строк.
-pub fn block_chars(
-    text: &str,
-    anchors: &[rgost::Anchor],
-    anchor: &rgost::Anchor,
-) -> (usize, usize) {
-    let end = anchors
-        .iter()
-        .map(|a| a.offset)
-        .filter(|&o| o > anchor.offset)
-        .min()
-        .unwrap_or(text.len())
-        .min(text.len());
-    let start = byte_to_char(text, anchor.offset);
-    let end_char = byte_to_char(text, end);
-    let block: String = text
-        .chars()
-        .skip(start)
-        .take(end_char.saturating_sub(start))
-        .collect();
-    let trimmed = block.trim_end().chars().count();
-    (start, start + trimmed)
-}
-
 /// Прямоугольник блока на картинке страницы: `scale` — пикселей окна на
 /// пункт, `origin` — левый верхний угол картинки. Возвращает
 /// `(x0, y0, x1, y1)` в координатах окна.
@@ -206,35 +171,6 @@ mod tests {
         assert_eq!(char_to_byte(text, 1), 2, "кириллица — два байта");
         assert_eq!(char_to_byte(text, 3), 5);
         assert_eq!(char_to_byte(text, 99), text.len());
-    }
-
-    #[test]
-    fn bytes_become_chars_and_blocks_trim() {
-        let text = "# Раздел\n\nТекст абзаца.\n\n";
-        assert_eq!(byte_to_char(text, 2), 2);
-        assert_eq!(byte_to_char(text, 3), 2, "середина «Р» — к её началу");
-        assert_eq!(byte_to_char(text, 4), 3);
-        assert_eq!(byte_to_char(text, 999), text.chars().count());
-        let a = |offset| rgost::Anchor {
-            offset,
-            page: 1,
-            top: 0.0,
-            bottom: 1.0,
-            left: 0.0,
-            right: 1.0,
-        };
-        let para = text.find("Текст").unwrap();
-        let anchors = [a(0), a(para)];
-        assert_eq!(
-            block_chars(text, &anchors, &anchors[0]),
-            (0, 8),
-            "заголовок без пустой строки"
-        );
-        let (s, e) = block_chars(text, &anchors, &anchors[1]);
-        assert_eq!(
-            text.chars().skip(s).take(e - s).collect::<String>(),
-            "Текст абзаца."
-        );
     }
 
     #[test]
