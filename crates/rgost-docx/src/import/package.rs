@@ -45,7 +45,12 @@ pub enum Run {
     /// Разрыв строки.
     Break,
     /// Рисунок: путь в архиве и описание (`descr`).
-    Image { part: String, descr: String },
+    Image {
+        part: String,
+        descr: String,
+        /// Ширина в Word, мм (`wp:extent`).
+        width_mm: Option<f64>,
+    },
     /// Ссылка на сноску по id.
     Footnote(String),
     /// Формула редактора Word в LaTeX; `display` — отдельной строкой.
@@ -778,12 +783,20 @@ impl Reader<'_> {
             .and_then(|p| p.attr("descr").or(p.attr("title")))
             .unwrap_or("")
             .to_owned();
+        // 36 000 EMU в миллиметре.
+        let width_mm = d
+            .find("wp:extent")
+            .and_then(|e| e.attr("cx"))
+            .and_then(|cx| cx.parse::<f64>().ok())
+            .map(|cx| cx / 36_000.0)
+            .filter(|mm| *mm > 0.0);
         if let Some(blip) = d.find("a:blip") {
             let rid = blip.attr("r:embed").unwrap_or("");
             match self.rels.get(rid) {
                 Some(part) => para.runs.push(Run::Image {
                     part: part.clone(),
                     descr,
+                    width_mm,
                 }),
                 None => self.warn(
                     self.place(para),
@@ -812,6 +825,7 @@ impl Reader<'_> {
                     para.runs.push(Run::Image {
                         part: part.clone(),
                         descr: String::new(),
+                        width_mm: None,
                     });
                 }
             }

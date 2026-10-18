@@ -1,6 +1,9 @@
 //! Диагностики: ошибки и предупреждения с привязкой к месту в исходнике.
 
+use std::borrow::Cow;
 use std::fmt;
+
+use crate::chars;
 
 /// Диапазон байтов в исходнике: `start..end`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -85,7 +88,7 @@ impl Diagnostic {
         Self {
             severity,
             code,
-            message: message.into(),
+            message: visible_owned(message.into()),
             span,
             clause: None,
             note: None,
@@ -100,8 +103,17 @@ impl Diagnostic {
 
     /// Добавляет подсказку.
     pub fn with_note(mut self, note: impl Into<String>) -> Self {
-        self.note = Some(note.into());
+        self.note = Some(visible_owned(note.into()));
         self
+    }
+}
+
+/// Сообщение без скрытых символов: в него часто попадает текст документа
+/// (заголовок, метка), а `\x1b` или U+202E оттуда ломают вывод.
+fn visible_owned(s: String) -> String {
+    match chars::visible(&s) {
+        Cow::Borrowed(_) => s,
+        Cow::Owned(v) => v,
     }
 }
 
@@ -136,6 +148,9 @@ impl Allow {
 }
 
 /// Перевод байтовых смещений в номера строк и колонок (с 1, колонки — в символах).
+///
+/// Конец строки — как в CommonMark: `\n`, `\r\n` или одиночный `\r`. Так
+/// номера строк совпадают с тем, что видит разбор и обычный текстовый редактор.
 #[derive(Debug, Clone)]
 pub struct LineIndex<'src> {
     src: &'src str,
@@ -145,20 +160,46 @@ pub struct LineIndex<'src> {
 impl<'src> LineIndex<'src> {
     /// Строит индекс по исходнику.
     pub fn new(src: &'src str) -> Self {
+        let bytes = src.as_bytes();
         let line_starts = std::iter::once(0)
-            .chain(src.match_indices('\n').map(|(i, _)| i + 1))
+            .chain(bytes.iter().enumerate().filter_map(|(i, &b)| {
+                let ends = b == b'\n' || (b == b'\r' && bytes.get(i + 1) != Some(&b'\n'));
+                ends.then_some(i + 1)
+            }))
             .collect();
         Self { src, line_starts }
     }
 
     /// Строка и колонка для байтового смещения.
     pub fn line_col(&self, offset: usize) -> (usize, usize) {
+        let offset = offset.min(self.src.len());
         let line = self.line_starts.partition_point(|&s| s <= offset) - 1;
         let line_start = self.line_starts[line];
-        let col = self.src[line_start..offset.min(self.src.len())]
-            .chars()
-            .count();
+        // смещение между `\r` и `\n` — это ещё конец той же строки
+        let col = self
+            .src
+            .get(line_start..offset)
+            .map_or(0, |s| s.trim_end_matches('\r').chars().count());
         (line + 1, col + 1)
+    }
+
+    /// Число строк (пустой исходник — одна пустая строка).
+    pub fn line_count(&self) -> usize {
+        self.line_starts.len()
+    }
+
+    /// Длина строки `line` (с 1) в символах, без перевода строки.
+    pub fn line_len(&self, line: usize) -> usize {
+        let start = self.line_starts[line - 1];
+        let end = self
+            .line_starts
+            .get(line)
+            .copied()
+            .unwrap_or(self.src.len());
+        self.src[start..end]
+            .trim_end_matches(['\n', '\r'])
+            .chars()
+            .count()
     }
 }
 
@@ -184,5 +225,16 @@ mod tests {
         assert_eq!(idx.line_col(3), (2, 1));
         // «мир» начинается после «привет » — 7 символов, 13 байт
         assert_eq!(idx.line_col(3 + "привет ".len()), (2, 8));
+        assert_eq!(idx.line_len(2), "привет мир".chars().count());
+    }
+
+    #[test]
+    fn line_endings_as_in_commonmark() {
+        let idx = LineIndex::new("а\r\nб\rв\nг");
+        assert_eq!(idx.line_count(), 4);
+        assert_eq!(idx.line_col("а\r\n".len()), (2, 1));
+        assert_eq!(idx.line_col("а\r\nб\r".len()), (3, 1));
+        assert_eq!(idx.line_len(1), 1);
+        assert_eq!(LineIndex::new("").line_count(), 1);
     }
 }

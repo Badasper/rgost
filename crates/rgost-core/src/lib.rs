@@ -1,5 +1,6 @@
 //! Ядро rgost: единицы измерения, профиль оформления, IR документа и нумерация.
 
+pub mod chars;
 pub mod date;
 pub mod diag;
 pub mod dump;

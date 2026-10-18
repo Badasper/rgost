@@ -132,3 +132,26 @@ fn anchors_locate_blocks_on_pages() {
     let a = rgost_core::output::anchor_at(anchors, src.find("## Состав данных").unwrap()).unwrap();
     assert!(a.top < 150.0, "заголовок раздела — вверху листа: {a:?}");
 }
+
+/// Ширина рисунка из атрибута доходит до шаблона, а высоту ограничивает
+/// `fit-image` (высокая схема не вылезает за лист).
+#[test]
+fn figure_width_reaches_template() {
+    let src = "# Раздел\n\n![Узкая](a.png){width=30%}\n\n![В миллиметрах](b.png){width=6cm}\n\n![Обычная](c.png)\n";
+    let mut parsed = rgost_parse::parse(src);
+    numbering::number(&mut parsed.document, &Profile::default());
+    let dir = manifest("tests/fixtures");
+    let markup = codegen::generate(&parsed.document, &Profile::default(), &dir, 2026).markup;
+    // Файлов нет — вместо картинки заглушка, но ширину видно по наличию файла.
+    assert!(markup.contains("missing-image(\"a.png\")"), "{markup}");
+    let dir = std::env::temp_dir().join(format!("rgost-fig-width-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["a.png", "b.png", "c.png"] {
+        std::fs::write(dir.join(name), b"").unwrap();
+    }
+    let markup = codegen::generate(&parsed.document, &Profile::default(), &dir, 2026).markup;
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(markup.contains("fit-image(\"a.png\", 30.0%)"), "{markup}");
+    assert!(markup.contains("fit-image(\"b.png\", 60.0mm)"), "{markup}");
+    assert!(markup.contains("fit-image(\"c.png\", 75%)"), "{markup}");
+}

@@ -21,6 +21,9 @@ use rgost_core::metadata::Metadata;
 use convert::{Flat, attach_captions, plain};
 use divs::Segment;
 
+/// Метка порядка байтов.
+const BOM: char = '\u{feff}';
+
 /// Результат разбора.
 #[derive(Debug)]
 pub struct Parsed<'src> {
@@ -37,8 +40,15 @@ pub fn parse(src: &str) -> Parsed<'_> {
     let mut diags = Vec::new();
     let mut metadata = None;
     let mut allows = Vec::new();
-    let segments = divs::split(src, &mut diags);
-    let flats = flatten(segments, &mut metadata, &mut allows, &mut diags);
+    // BOM в начале файла (так сохраняет Блокнот Windows) — не часть текста,
+    // иначе за ним не узнаются метаданные `+++`.
+    let start = if src.starts_with(BOM) {
+        BOM.len_utf8()
+    } else {
+        0
+    };
+    let segments = divs::split(src, start, &mut diags);
+    let flats = flatten(segments, start, &mut metadata, &mut allows, &mut diags);
     let flats = attach_captions(flats, &mut diags);
     let body = tree::build(flats, &mut diags);
 
@@ -47,7 +57,7 @@ pub fn parse(src: &str) -> Parsed<'_> {
         Some((text, span)) => toml::from_str::<Metadata>(&text).unwrap_or_else(|err| {
             let span = err
                 .span()
-                .map(|r| Span::from(r).shift(span.start + "+++\n".len()))
+                .and_then(|r| metadata_error_span(src, span, &text, r))
                 .unwrap_or(span);
             diags.push(Diagnostic::error(
                 "parse::metadata",
@@ -65,10 +75,55 @@ pub fn parse(src: &str) -> Parsed<'_> {
     }
 }
 
+/// Место ошибки TOML в исходнике. Текст метаданных начинается со строки после
+/// `+++`; pulldown-cmark отдаёт его с `\r\n`, заменёнными на `\n`, поэтому
+/// смещения переводятся обратно. `None` — текст не сопоставился с исходником,
+/// тогда ошибка указывает на весь блок.
+fn metadata_error_span(
+    src: &str,
+    block: Span,
+    text: &str,
+    err: std::ops::Range<usize>,
+) -> Option<Span> {
+    let rest = src.get(block.start..block.end)?;
+    let first_line = rest.find(['\n', '\r'])?;
+    let eol = if rest[first_line..].starts_with("\r\n") {
+        2
+    } else {
+        1
+    };
+    let body = &rest[first_line + eol..];
+    let base = block.start + first_line + eol;
+    let span = Span::new(
+        base + source_offset(body, text, err.start)?,
+        base + source_offset(body, text, err.end)?,
+    );
+    (src.is_char_boundary(span.start) && src.is_char_boundary(span.end)).then_some(span)
+}
+
+/// Смещение в `source`, соответствующее смещению `at` в `text` — копии
+/// `source`, где `\r\n` заменены на `\n`.
+fn source_offset(source: &str, text: &str, at: usize) -> Option<usize> {
+    let (s, t) = (source.as_bytes(), text.as_bytes());
+    let (mut i, mut j) = (0, 0);
+    while j < at {
+        match (s.get(i)?, t.get(j)?) {
+            (a, b) if a == b => j += 1,
+            (b'\r', b'\n') => {}
+            _ => return None,
+        }
+        i += 1;
+    }
+    Some(i)
+}
+
 type RawMetadata<'src> = Option<(std::borrow::Cow<'src, str>, Span)>;
 
+/// `start` — где начинается текст документа (после BOM): только там
+/// допускаются метаданные.
 fn flatten<'src>(
     segments: Vec<Segment<'src>>,
+    start: usize,
     metadata: &mut RawMetadata<'src>,
     allows: &mut Vec<Allow>,
     diags: &mut Vec<Diagnostic>,
@@ -80,7 +135,7 @@ fn flatten<'src>(
                 let converted = convert::convert(text, offset, diags);
                 allows.extend(converted.allows);
                 if let Some(meta) = converted.metadata {
-                    if offset == 0 && metadata.is_none() {
+                    if offset == start && metadata.is_none() {
                         *metadata = Some(meta);
                     } else {
                         diags.push(Diagnostic::warning(
@@ -97,7 +152,8 @@ fn flatten<'src>(
                 children,
                 span,
             } => {
-                let inner = attach_captions(flatten(children, metadata, allows, diags), diags);
+                let inner =
+                    attach_captions(flatten(children, start, metadata, allows, diags), diags);
                 let children = plain(inner, diags);
                 let container = Container { children, span };
                 match class {
@@ -119,4 +175,32 @@ fn flatten<'src>(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const META: &str = "+++\n[document]\ntitle = \"Т\"\n+++\n\n# Раздел\n";
+
+    #[test]
+    fn metadata_after_bom() {
+        let src = format!("{BOM}{META}");
+        let parsed = parse(&src);
+        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+        assert_eq!(parsed.document.meta.document.title.as_deref(), Some("Т"));
+    }
+
+    #[test]
+    fn metadata_error_points_inside_crlf_block() {
+        let src = "+++\r\n[document]\r\ntitle = \"незакрытая\r\n+++\r\n";
+        let d = &parse(src).diagnostics[0];
+        assert_eq!(d.code, "parse::metadata");
+        assert!(src.is_char_boundary(d.span.start) && src.is_char_boundary(d.span.end));
+        assert!(
+            d.span.start >= "+++\r\n[document]\r\n".len(),
+            "{:?}",
+            d.span
+        );
+    }
 }

@@ -1,11 +1,14 @@
 //! Правила проверки. Добавить правило: тип + `impl Rule` + строка в [`all_rules`]
 //! + позитивный и негативный тест внизу файла.
+//!
+//! Правила гигиены текста (`text::*`, не из ГОСТ) — в [`crate::text`].
 
 use std::collections::{HashMap, HashSet};
 
 use rgost_core::diag::{Diagnostic, Span};
 use rgost_core::ir::{Block, Inline, ObjectKind, SectionKind, plain_text};
 
+use crate::text;
 use crate::walk::{self, Place};
 use crate::{Context, Rule};
 
@@ -23,6 +26,14 @@ pub fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(UnusedLabel),
         Box::new(MathSign),
         Box::new(ChangeLogLast),
+        Box::new(text::ControlChar),
+        Box::new(text::InvisibleChar),
+        Box::new(text::Bidi),
+        Box::new(text::BrokenChar),
+        Box::new(text::LoneCombining),
+        Box::new(text::LineEnding),
+        Box::new(text::MixedScript),
+        Box::new(text::IndentedCode),
     ]
 }
 
@@ -490,7 +501,7 @@ impl Rule for ChangeLogLast {
 }
 
 /// Текстовые куски последовательности (без кода и формул).
-fn texts<'a>(seq: &'a [Inline<'_>]) -> Vec<&'a str> {
+pub(crate) fn texts<'a>(seq: &'a [Inline<'_>]) -> Vec<&'a str> {
     let mut out = Vec::new();
     for inline in seq {
         match inline {
@@ -563,7 +574,7 @@ fn math_signs(text: &str) -> Vec<(String, String)> {
 
 /// Точное место фрагмента в исходнике внутри блока; если не нашёлся
 /// (текст в исходнике записан иначе) — весь блок.
-fn locate(src: &str, block: Span, needle: &str, cursor: &mut usize) -> Span {
+pub(crate) fn locate(src: &str, block: Span, needle: &str, cursor: &mut usize) -> Span {
     let hay = src.get(*cursor..block.end).unwrap_or("");
     match hay.find(needle) {
         Some(rel) => {

@@ -53,6 +53,8 @@ enum Block {
         number: Option<String>,
         caption: String,
         src: String,
+        /// Ширина в Word, мм; `None` — как у rgost по умолчанию.
+        width_mm: Option<u32>,
     },
     Formula {
         number: Option<String>,
@@ -582,7 +584,12 @@ impl Converter<'_, '_> {
             self.push(Block::Para(inline));
         }
         for run in &p.runs {
-            let Run::Image { part, descr } = run else {
+            let Run::Image {
+                part,
+                descr,
+                width_mm,
+            } = run
+            else {
                 continue;
             };
             let src = self.image(part, p.index);
@@ -590,6 +597,7 @@ impl Converter<'_, '_> {
                 number: None,
                 caption: escape(descr.trim()),
                 src,
+                width_mm: width_mm.and_then(figure_width),
             });
         }
         if let Some(m) = caption_here
@@ -848,6 +856,18 @@ impl Converter<'_, '_> {
         let out = out.split_whitespace().collect::<Vec<_>>().join(" ");
         guard_line_start(&out)
     }
+}
+
+/// Ширина рисунка из Word для атрибута `width`: целые миллиметры, не шире
+/// поля набора (175 мм с рамкой). Ширину по умолчанию (75 % поля, как пишет
+/// `rgost export`) не пишем.
+fn figure_width(mm: f64) -> Option<u32> {
+    const TEXT_WIDTH: f64 = 175.0;
+    const DEFAULT: f64 = TEXT_WIDTH * 0.75;
+    if (mm - DEFAULT).abs() < 2.0 {
+        return None;
+    }
+    Some(mm.min(TEXT_WIDTH).round().max(10.0) as u32)
 }
 
 fn next_table(rest: &[Item]) -> Option<&Item> {
@@ -1398,6 +1418,7 @@ fn render(mut blocks: Vec<Block>, meta: &Meta, notes: &mut Notes) -> String {
                 number,
                 caption,
                 src,
+                width_mm,
             } => {
                 let caption = if caption.is_empty() {
                     untitled_figures += 1;
@@ -1405,8 +1426,20 @@ fn render(mut blocks: Vec<Block>, meta: &Meta, notes: &mut Notes) -> String {
                 } else {
                     caption.clone()
                 };
+                let mut attrs: Vec<String> = Vec::new();
                 let id = label(&used, "fig", number);
-                out.push_str(&format!("![{caption}]({src}){}\n", id.trim_start()));
+                if !id.is_empty() {
+                    attrs.push(id.trim().trim_matches(['{', '}']).to_owned());
+                }
+                if let Some(mm) = width_mm {
+                    attrs.push(format!("width={mm}mm"));
+                }
+                let attrs = if attrs.is_empty() {
+                    String::new()
+                } else {
+                    format!("{{{}}}", attrs.join(" "))
+                };
+                out.push_str(&format!("![{caption}]({src}){attrs}\n"));
             }
             Block::Formula { number, tex } => {
                 out.push_str(&format!("$$ {tex} $${}\n", label(&used, "eq", number)));

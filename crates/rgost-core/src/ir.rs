@@ -254,10 +254,55 @@ pub struct Figure<'src> {
     pub src: Cow<'src, str>,
     /// Метка.
     pub label: Option<Label<'src>>,
+    /// Ширина из атрибута `width=`; `None` — по умолчанию (75 % поля набора).
+    pub width: Option<FigureWidth>,
     /// Номер; заполняется при нумерации.
     pub number: Option<ObjectNumber>,
     /// Положение в исходнике.
     pub span: Span,
+}
+
+/// Ширина рисунка: `width=40%` (доля поля набора) или `width=60mm`, `width=6cm`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FigureWidth {
+    /// Доля ширины поля набора, от 0 до 1.
+    Fraction(f64),
+    /// Абсолютная ширина.
+    Absolute(crate::Mm),
+}
+
+impl FigureWidth {
+    /// Разбирает значение атрибута `width`.
+    pub fn parse(value: &str) -> Option<Self> {
+        let v = value.trim();
+        let number = |s: &str| {
+            s.trim()
+                .replace(',', ".")
+                .parse::<f64>()
+                .ok()
+                .filter(|n| *n > 0.0)
+        };
+        if let Some(p) = v.strip_suffix('%') {
+            return number(p)
+                .filter(|p| *p <= 100.0)
+                .map(|p| Self::Fraction(p / 100.0));
+        }
+        if let Some(mm) = v.strip_suffix("mm") {
+            return number(mm).map(|mm| Self::Absolute(crate::Mm(mm)));
+        }
+        if let Some(cm) = v.strip_suffix("cm") {
+            return number(cm).map(|cm| Self::Absolute(crate::Mm(cm * 10.0)));
+        }
+        None
+    }
+
+    /// Ширина в миллиметрах при ширине поля набора `text_width`.
+    pub fn mm(self, text_width: f64) -> f64 {
+        match self {
+            Self::Fraction(f) => f * text_width,
+            Self::Absolute(mm) => mm.0,
+        }
+    }
 }
 
 /// Формула.

@@ -517,13 +517,19 @@ impl CheckReport {
 
 /// Проверяет документ на соответствие ГОСТ Р 2.105-2019.
 pub fn check(input: &Path) -> Result<CheckReport> {
-    with_document(input, |src, _, diagnostics| {
+    Ok(check_source(input, &read(input)?))
+}
+
+/// То же для текста в памяти; `input` — путь для сообщений.
+pub fn check_source(input: &Path, src: &str) -> CheckReport {
+    let report = with_source(src, |src, _, diagnostics| {
         Ok(CheckReport {
             path: input.to_owned(),
             source: src.to_owned(),
             diagnostics,
         })
-    })
+    });
+    report.expect("разбор и проверка не возвращают ошибок")
 }
 
 /// Свёрстанный текст, которого может ещё не быть на диске, и его проверка.
@@ -700,10 +706,16 @@ mod tests {
     fn every_rule_has_code_and_clause() {
         let rules = rules();
         assert!(rules.len() >= 10);
+        // gost:: — требования стандарта, text:: — гигиена текста (FR-41)
+        assert!(rules.iter().all(|r| {
+            (r.code.starts_with("gost::") || r.code.starts_with("text::")) && !r.clause.is_empty()
+        }));
         assert!(
             rules
                 .iter()
-                .all(|r| r.code.starts_with("gost::") && !r.clause.is_empty())
+                .filter(|r| r.code.starts_with("text::"))
+                .all(|r| r.clause.contains("не ГОСТ")),
+            "гигиенические правила честно помечены как не из стандарта"
         );
     }
 }

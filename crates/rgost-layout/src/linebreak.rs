@@ -213,15 +213,27 @@ fn hyphenate(token: &Token, room: f32) -> Option<(Token, Token)> {
         points.push(chars);
     }
     points.pop(); // после последнего слога переносить некуда
-    for &at in points.iter().rev() {
-        let byte = word.char_indices().nth(at).map(|(i, _)| i)?;
-        let head = shape(&format!("{}-", &word[..byte]), part.style, part.size);
-        if head.width <= room {
-            let tail = shape(&word[byte..], part.style, part.size);
-            return Some((Token::Word(vec![head]), Token::Word(vec![tail])));
-        }
-    }
-    None
+    // Байтовые смещения точек переноса за один проход по слову.
+    let bytes: Vec<usize> = {
+        let mut starts = word.char_indices().map(|(i, _)| i);
+        let mut prev = 0;
+        points
+            .iter()
+            .filter_map(|&at| {
+                let byte = starts.nth(at - prev)?;
+                prev = at + 1;
+                Some(byte)
+            })
+            .collect()
+    };
+    let head = |byte: usize| shape(&format!("{}-", &word[..byte]), part.style, part.size);
+    // Голова тем шире, чем дальше перенос, поэтому самый дальний подходящий
+    // ищется двоичным поиском: перебор с конца на слове из тысяч букв
+    // формировал бы голову тысячи раз на каждой строке.
+    let fits = bytes.partition_point(|&byte| head(byte).width <= room);
+    let byte = *bytes.get(fits.checked_sub(1)?)?;
+    let tail = shape(&word[byte..], part.style, part.size);
+    Some((Token::Word(vec![head(byte)]), Token::Word(vec![tail])))
 }
 
 fn is_cyrillic(c: char) -> bool {
@@ -339,6 +351,20 @@ mod tests {
             "{}",
             line_text(&lines[0])
         );
+    }
+
+    #[test]
+    fn very_long_word_is_hyphenated_quickly() {
+        let word = "ы".repeat(5000);
+        let start = std::time::Instant::now();
+        let lines = break_lines(&plain(&word), &style(400.0));
+        assert!(lines.len() > 10);
+        let joined: String = lines
+            .iter()
+            .map(|l| line_text(l).trim_end_matches('-').to_owned())
+            .collect();
+        assert_eq!(joined, word, "текст не потерян");
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
     }
 
     #[test]

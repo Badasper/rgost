@@ -5,6 +5,8 @@
 
 use rgost_core::diag::{Diagnostic, Span};
 
+use crate::convert::MAX_DEPTH;
+
 /// Кусок исходника.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Segment<'src> {
@@ -25,15 +27,22 @@ struct OpenDiv<'src> {
     children: Vec<Segment<'src>>,
 }
 
-/// Режет исходник на куски.
-pub fn split<'src>(src: &'src str, diags: &mut Vec<Diagnostic>) -> Vec<Segment<'src>> {
+/// Режет исходник на куски, начиная со смещения `start`.
+pub fn split<'src>(
+    src: &'src str,
+    start: usize,
+    diags: &mut Vec<Diagnostic>,
+) -> Vec<Segment<'src>> {
     let mut root = Vec::new();
     let mut stack: Vec<OpenDiv<'src>> = Vec::new();
-    let mut md_start = 0;
+    let mut md_start = start;
     let mut fence: Option<(char, usize)> = None;
-    let mut offset = 0;
+    let mut offset = start;
+    // Открытые сверх MAX_DEPTH блоки не вкладываются: их строки `:::`
+    // пропускаются вместе с парными закрывающими.
+    let mut ignored = 0usize;
 
-    for line in src.split_inclusive('\n') {
+    for line in src[start..].split_inclusive('\n') {
         let line_start = offset;
         offset += line.len();
         let body = line.trim_end_matches(['\n', '\r']).trim_start();
@@ -61,7 +70,9 @@ pub fn split<'src>(src: &'src str, diags: &mut Vec<Diagnostic>) -> Vec<Segment<'
         push_markdown(children, src, md_start, line_start);
         md_start = offset;
 
-        if info.is_empty() {
+        if info.is_empty() && ignored > 0 {
+            ignored -= 1;
+        } else if info.is_empty() {
             match stack.pop() {
                 Some(open) => {
                     let div = Segment::Div {
@@ -80,6 +91,17 @@ pub fn split<'src>(src: &'src str, diags: &mut Vec<Diagnostic>) -> Vec<Segment<'
                     Span::new(line_start, offset),
                 )),
             }
+        } else if stack.len() >= MAX_DEPTH {
+            if ignored == 0 {
+                diags.push(Diagnostic::warning(
+                    "parse::too-deep",
+                    format!(
+                        "блоки `:::` вложены глубже {MAX_DEPTH} уровней: внутренние не выделяются"
+                    ),
+                    Span::new(line_start, offset),
+                ));
+            }
+            ignored += 1;
         } else {
             stack.push(OpenDiv {
                 class: div_class(info),
@@ -166,7 +188,7 @@ mod tests {
     fn nested_divs_and_offsets() {
         let src = "до\n::: note\nа\n:::: {.where}\nб\n::::\n:::\nпосле\n";
         let mut diags = Vec::new();
-        let segs = split(src, &mut diags);
+        let segs = split(src, 0, &mut diags);
         assert!(diags.is_empty());
         assert_eq!(
             classes(&segs),
@@ -181,14 +203,14 @@ mod tests {
     #[test]
     fn colons_inside_code_fence_are_text() {
         let src = "```\n::: note\n```\n";
-        let segs = split(src, &mut Vec::new());
+        let segs = split(src, 0, &mut Vec::new());
         assert_eq!(segs.len(), 1);
     }
 
     #[test]
     fn unclosed_div_is_reported() {
         let mut diags = Vec::new();
-        let segs = split("::: note\nтекст\n", &mut diags);
+        let segs = split("::: note\nтекст\n", 0, &mut diags);
         assert_eq!(diags[0].code, "parse::unclosed-div");
         assert_eq!(classes(&segs), ["div:note[md:текст]"]);
     }

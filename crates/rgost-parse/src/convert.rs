@@ -9,8 +9,8 @@ use std::ops::Range;
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, Options, Parser, Tag, TagEnd};
 use rgost_core::diag::{Allow, Diagnostic, Span};
 use rgost_core::ir::{
-    Block, CodeBlock, Figure, Footnote, Formula, Inline, Label, List, ListItem, ListStyle,
-    Paragraph, Table,
+    Block, CodeBlock, Figure, FigureWidth, Footnote, Formula, Inline, Label, List, ListItem,
+    ListStyle, Paragraph, Table,
 };
 
 use crate::attrs::{self, Attrs};
@@ -41,6 +41,11 @@ pub struct Caption<'src> {
     pub label: Option<Label<'src>>,
     pub span: Span,
 }
+
+/// Предельная вложенность списков, цитат и выделений. Глубже содержимое
+/// пропускается: такое бывает только в испорченном тексте, а рекурсивный
+/// разбор, проверка и вёрстка на нём переполняют стек.
+pub const MAX_DEPTH: usize = 32;
 
 /// Префиксы строки-подписи таблицы.
 const CAPTION_PREFIXES: [&str; 2] = ["Table:", "Таблица:"];
@@ -81,6 +86,9 @@ pub fn convert<'src>(
         metadata: None,
         allows: Vec::new(),
         list_depth: 0,
+        depth: 0,
+        too_deep: false,
+        in_quote: false,
     };
     let flats = conv.blocks();
     Converted {
@@ -99,6 +107,12 @@ struct Converter<'src, 'd> {
     metadata: Option<(Cow<'src, str>, Span)>,
     allows: Vec<Allow>,
     list_depth: usize,
+    /// Текущая вложенность элементов — для [`MAX_DEPTH`].
+    depth: usize,
+    /// Предупреждение о вложенности уже выдано.
+    too_deep: bool,
+    /// Разбирается содержимое цитаты.
+    in_quote: bool,
 }
 
 impl<'src> Converter<'src, '_> {
@@ -129,6 +143,27 @@ impl<'src> Converter<'src, '_> {
         } else {
             self.warn("parse::html", "HTML пропущен", span);
         }
+    }
+
+    /// Разбирает вложенный элемент, уже открытый событием `Start`: `f` читает
+    /// его содержимое вместе с `end`. Элемент глубже [`MAX_DEPTH`] пропускается
+    /// целиком (`None`) с одним предупреждением на кусок документа.
+    fn nested<T>(&mut self, end: TagEnd, span: Span, f: impl FnOnce(&mut Self) -> T) -> Option<T> {
+        if self.depth >= MAX_DEPTH {
+            if !std::mem::replace(&mut self.too_deep, true) {
+                self.warn(
+                    "parse::too-deep",
+                    format!("вложенность глубже {MAX_DEPTH} уровней: содержимое пропущено"),
+                    span,
+                );
+            }
+            self.skip_to(end);
+            return None;
+        }
+        self.depth += 1;
+        let out = f(self);
+        self.depth -= 1;
+        Some(out)
     }
 
     /// Пропускает всё до закрывающего события `end` включительно.
@@ -202,7 +237,12 @@ impl<'src> Converter<'src, '_> {
             }
             Event::Start(Tag::Paragraph) => out.push(self.paragraph(span)),
             Event::Start(Tag::List(start)) => {
-                out.push(Flat::Block(Block::List(self.list(start.is_some(), span))));
+                let ordered = start.is_some();
+                if let Some(list) =
+                    self.nested(TagEnd::List(ordered), span, |c| c.list(ordered, span))
+                {
+                    out.push(Flat::Block(Block::List(list)));
+                }
             }
             Event::Start(Tag::Table(_)) => out.push(Flat::Block(Block::Table(self.table(span)))),
             Event::Start(Tag::CodeBlock(kind)) => {
@@ -217,7 +257,11 @@ impl<'src> Converter<'src, '_> {
                 out.push(Flat::Block(Block::Code(CodeBlock { lang, text, span })));
             }
             Event::Start(Tag::FootnoteDefinition(name)) => {
-                let blocks = plain(attach_captions(self.blocks(), self.diags), self.diags);
+                let Some(flats) = self.nested(TagEnd::FootnoteDefinition, span, Self::blocks)
+                else {
+                    return;
+                };
+                let blocks = plain(attach_captions(flats, self.diags), self.diags);
                 out.push(Flat::Block(Block::Footnote(Footnote {
                     name: cow(name),
                     blocks,
@@ -228,13 +272,19 @@ impl<'src> Converter<'src, '_> {
                 let text = self.text_until(TagEnd::MetadataBlock(kind));
                 self.metadata = Some((text, span));
             }
-            Event::Start(Tag::BlockQuote(_)) => {
-                self.warn(
-                    "parse::blockquote",
-                    "цитаты в ГОСТ Р 2.105-2019 не предусмотрены; для примечаний используйте `::: note`",
-                    span,
-                );
-                out.extend(self.blocks());
+            Event::Start(Tag::BlockQuote(kind)) => {
+                // о вложенных цитатах достаточно сказать один раз
+                let outer = !std::mem::replace(&mut self.in_quote, true);
+                if outer {
+                    self.warn(
+                        "parse::blockquote",
+                        "цитаты в ГОСТ Р 2.105-2019 не предусмотрены; для примечаний используйте `::: note`",
+                        span,
+                    );
+                }
+                let inner = self.nested(TagEnd::BlockQuote(kind), span, Self::blocks);
+                self.in_quote = !outer;
+                out.extend(inner.into_iter().flatten());
             }
             Event::Start(Tag::HtmlBlock) => {
                 let text = self.text_until_html_end();
@@ -291,11 +341,23 @@ impl<'src> Converter<'src, '_> {
             return None;
         };
         let caption = self.inlines(Some(TagEnd::Image));
-        let label = self.trailing_attrs()?;
+        let attrs = self.trailing_attrs()?;
+        let width = attrs.as_ref().and_then(|a| a.get("width")).and_then(|w| {
+            let parsed = FigureWidth::parse(w);
+            if parsed.is_none() {
+                self.diags.push(Diagnostic::error(
+                    "parse::bad-attrs",
+                    format!("ширина рисунка `{w}`: нужно `40%`, `60mm` или `6cm`"),
+                    span,
+                ));
+            }
+            parsed
+        });
         Some(Figure {
             caption,
             src: cow(dest_url),
-            label,
+            label: attrs.and_then(|a| a.id.map(Label)),
+            width,
             number: None,
             span,
         })
@@ -305,7 +367,7 @@ impl<'src> Converter<'src, '_> {
         let (Event::DisplayMath(tex), _) = self.next()? else {
             return None;
         };
-        let label = self.trailing_attrs()?;
+        let label = self.trailing_attrs()?.and_then(|a| a.id.map(Label));
         Some(Formula {
             tex: Cow::Owned(tex.trim().to_owned()),
             label,
@@ -317,7 +379,7 @@ impl<'src> Converter<'src, '_> {
     /// Остаток абзаца после картинки или формулы: только пробелы и `{#метка}`.
     ///
     /// `None` — в абзаце есть что-то ещё, значит это не рисунок/формула.
-    fn trailing_attrs(&mut self) -> Option<Option<Label<'src>>> {
+    fn trailing_attrs(&mut self) -> Option<Option<attrs::Attrs<'src>>> {
         let mut text: Option<(Cow<'src, str>, Span)> = None;
         loop {
             let (event, span) = self.next()?;
@@ -340,7 +402,7 @@ impl<'src> Converter<'src, '_> {
             return Some(None);
         }
         match attrs::split_trailing(&text) {
-            Some((0, Ok(attrs))) => Some(attrs.id.map(Label)),
+            Some((0, Ok(attrs))) => Some(Some(attrs)),
             Some((0, Err(msg))) => {
                 self.diags
                     .push(Diagnostic::error("parse::bad-attrs", msg, span));
@@ -405,10 +467,13 @@ impl<'src> Converter<'src, '_> {
         };
         self.list_depth += 1;
         let mut items = Vec::new();
-        while let Some((event, _)) = self.next() {
+        while let Some((event, item_span)) = self.next() {
             match event {
                 Event::Start(Tag::Item) => {
-                    let flats = attach_captions(self.blocks(), self.diags);
+                    let Some(flats) = self.nested(TagEnd::Item, item_span, Self::blocks) else {
+                        continue;
+                    };
+                    let flats = attach_captions(flats, self.diags);
                     items.push(ListItem {
                         marker: None,
                         blocks: plain(flats, self.diags),
@@ -517,23 +582,36 @@ impl<'src> Converter<'src, '_> {
                 Event::HardBreak => out.push(Inline::HardBreak),
                 Event::FootnoteReference(name) => out.push(Inline::FootnoteRef(cow(name))),
                 Event::Start(Tag::Emphasis) => {
-                    out.push(Inline::Emph(self.inlines(Some(TagEnd::Emphasis))));
+                    out.extend(
+                        self.nested_inlines(TagEnd::Emphasis, span)
+                            .map(Inline::Emph),
+                    );
                 }
                 Event::Start(Tag::Strong) => {
-                    out.push(Inline::Strong(self.inlines(Some(TagEnd::Strong))));
+                    out.extend(
+                        self.nested_inlines(TagEnd::Strong, span)
+                            .map(Inline::Strong),
+                    );
                 }
                 Event::Start(Tag::Superscript) => {
-                    out.push(Inline::Sup(self.inlines(Some(TagEnd::Superscript))));
+                    out.extend(
+                        self.nested_inlines(TagEnd::Superscript, span)
+                            .map(Inline::Sup),
+                    );
                 }
                 Event::Start(Tag::Subscript) => {
-                    out.push(Inline::Sub(self.inlines(Some(TagEnd::Subscript))));
+                    out.extend(
+                        self.nested_inlines(TagEnd::Subscript, span)
+                            .map(Inline::Sub),
+                    );
                 }
                 Event::Start(Tag::Link { dest_url, .. }) => {
-                    let content = self.inlines(Some(TagEnd::Link));
-                    out.push(Inline::Link {
-                        url: cow(dest_url),
-                        content,
-                    });
+                    if let Some(content) = self.nested_inlines(TagEnd::Link, span) {
+                        out.push(Inline::Link {
+                            url: cow(dest_url),
+                            content,
+                        });
+                    }
                 }
                 Event::Start(Tag::Image { .. }) => {
                     self.warn(
@@ -541,7 +619,11 @@ impl<'src> Converter<'src, '_> {
                         "картинка внутри текста не поддерживается: вынесите её в отдельный абзац",
                         span,
                     );
-                    out.extend(self.inlines(Some(TagEnd::Image)));
+                    out.extend(
+                        self.nested_inlines(TagEnd::Image, span)
+                            .into_iter()
+                            .flatten(),
+                    );
                 }
                 Event::InlineHtml(text) => self.html(&text, span),
                 Event::Start(tag) => {
@@ -559,6 +641,11 @@ impl<'src> Converter<'src, '_> {
             self.flush(p, &mut out);
         }
         out
+    }
+
+    /// Строчные элементы внутри выделения, ссылки и т. п. до `end`.
+    fn nested_inlines(&mut self, end: TagEnd, span: Span) -> Option<Vec<Inline<'src>>> {
+        self.nested(end, span, |c| c.inlines(Some(end)))
     }
 
     /// Добавляет текстовое событие к накопленному тексту.

@@ -362,9 +362,19 @@ impl<'a, 'src> Builder<'a, 'src> {
             Some((bytes, (w, h, ext))) => {
                 let index = self.media.len() + 1;
                 let rel_id = format!("rIdImg{index}");
-                // Ширина — 75 % набора, как в PDF; высота — по пропорциям.
-                let width_mm = text_width_twips(self.profile) as f64 * 25.4 / 1440.0 * 0.75;
-                let height_mm = width_mm * h as f64 / w as f64;
+                // Ширина — из атрибута `width` или 75 % набора, как в PDF; высота —
+                // по пропорциям, но не выше листа (230 мм — поле набора без подписи).
+                let text_mm = text_width_twips(self.profile) as f64 * 25.4 / 1440.0;
+                let mut width_mm = f
+                    .width
+                    .map_or(text_mm * 0.75, |w| w.mm(text_mm))
+                    .min(text_mm);
+                let mut height_mm = width_mm * h as f64 / w as f64;
+                const MAX_HEIGHT_MM: f64 = 230.0;
+                if height_mm > MAX_HEIGHT_MM {
+                    width_mm *= MAX_HEIGHT_MM / height_mm;
+                    height_mm = MAX_HEIGHT_MM;
+                }
                 let drawing = drawing(&rel_id, index, &caption, emu(width_mm), emu(height_mm));
                 self.media.push(Media {
                     name: format!("image{index}.{ext}"),

@@ -9,7 +9,7 @@ use std::path::Path;
 
 use rgost_core::diag::{Diagnostic, Span};
 use rgost_core::ir::{
-    Block, Container, Document, Inline, List, Section, SectionKind, Table, plain_text,
+    Block, Container, Document, FigureWidth, Inline, List, Section, SectionKind, Table, plain_text,
 };
 use rgost_core::{Mm, Profile, Pt};
 
@@ -106,8 +106,13 @@ impl<'a, 'src> Gen<'a, 'src> {
                 self.span = f.span;
                 let caption = self.inlines(&f.caption);
                 let number = str_lit(&number_text(f.number.as_ref()));
+                let width = match f.width {
+                    None => "75%".to_owned(),
+                    Some(FigureWidth::Fraction(part)) => format!("{:.1}%", part * 100.0),
+                    Some(FigureWidth::Absolute(mm)) => format!("{:.1}mm", mm.0),
+                };
                 let image = if self.root.join(f.src.as_ref()).is_file() {
-                    format!("image({}, width: 75%)", str_lit(&f.src))
+                    format!("fit-image({}, {width})", str_lit(&f.src))
                 } else {
                     self.diags.push(Diagnostic::warning(
                         "render::missing-image",

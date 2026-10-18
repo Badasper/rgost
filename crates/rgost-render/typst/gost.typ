@@ -410,6 +410,18 @@
   })
 })
 
+// Рисунок шириной `width`, но не выше свободного места на листе: высокая
+// схема уменьшается с сохранением пропорций. 20 мм оставлены под подпись.
+#let fit-image(path, width) = layout(size => {
+  let img = image(path, width: width)
+  let room = size.height - 20mm
+  if measure(img, width: size.width).height > room {
+    image(path, height: room)
+  } else {
+    img
+  }
+})
+
 #let missing-image(path) = rect(
   width: 75%,
   height: 40mm,

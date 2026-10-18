@@ -114,11 +114,18 @@ fn dump_block(block: &Block<'_>, depth: usize, out: &mut String) {
             out,
             depth,
             &format!(
-                "рисунок {} «{}»{}: {}",
+                "рисунок {} «{}»{}: {}{}",
                 number_or_dash(f.number.as_ref()),
                 inlines(&f.caption),
                 label_suffix(f.label.as_ref()),
-                f.src
+                f.src,
+                match f.width {
+                    None => String::new(),
+                    Some(crate::ir::FigureWidth::Fraction(part)) => {
+                        format!(", ширина {}%", part * 100.0)
+                    }
+                    Some(crate::ir::FigureWidth::Absolute(mm)) => format!(", ширина {} мм", mm.0),
+                }
             ),
         ),
         Block::Formula(f) => line(
