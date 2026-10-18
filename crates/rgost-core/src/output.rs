@@ -79,6 +79,16 @@ pub fn anchor_at(anchors: &[Anchor], offset: usize) -> Option<&Anchor> {
         .max_by_key(|a| a.offset)
 }
 
+/// Блок под точкой страницы `page` на высоте `y` (пункты от верха листа) —
+/// для щелчка по странице. Выше первого блока страницы — первый блок.
+pub fn anchor_at_point(anchors: &[Anchor], page: usize, y: f32) -> Option<&Anchor> {
+    let on_page = || anchors.iter().filter(move |a| a.page == page);
+    on_page()
+        .filter(|a| a.top <= y)
+        .max_by(|a, b| a.top.total_cmp(&b.top))
+        .or_else(|| on_page().min_by(|a, b| a.top.total_cmp(&b.top)))
+}
+
 /// Свёрстанный документ. `Send + Sync`: редактор держит его между задачами
 /// tokio и рисует страницы из разных потоков.
 pub trait Paged: Send + Sync {
@@ -127,11 +137,15 @@ mod tests {
     use super::*;
 
     fn at(offset: usize, page: usize) -> Anchor {
+        at_y(offset, page, 0.0)
+    }
+
+    fn at_y(offset: usize, page: usize, top: f32) -> Anchor {
         Anchor {
             offset,
             page,
-            top: 0.0,
-            bottom: 0.0,
+            top,
+            bottom: top + 10.0,
             left: 0.0,
             right: 0.0,
         }
@@ -144,5 +158,16 @@ mod tests {
         assert_eq!(anchor_at(&anchors, 10).map(|a| a.offset), Some(10));
         assert_eq!(anchor_at(&anchors, 89).map(|a| a.offset), Some(40));
         assert_eq!(anchor_at(&anchors, 500).map(|a| a.page), Some(2));
+    }
+
+    #[test]
+    fn click_finds_block_on_page() {
+        let anchors = [at_y(10, 1, 100.0), at_y(40, 1, 300.0), at_y(90, 2, 80.0)];
+        let hit = |page, y| anchor_at_point(&anchors, page, y).map(|a| a.offset);
+        assert_eq!(hit(1, 150.0), Some(10));
+        assert_eq!(hit(1, 700.0), Some(40), "ниже последнего блока — последний");
+        assert_eq!(hit(1, 20.0), Some(10), "над первым блоком — первый");
+        assert_eq!(hit(2, 500.0), Some(90));
+        assert_eq!(hit(3, 100.0), None);
     }
 }
