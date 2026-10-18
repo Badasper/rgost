@@ -9,8 +9,10 @@ use std::path::Path;
 
 use rgost_core::diag::{Diagnostic, Span};
 use rgost_core::ir::{
-    Block, Container, Document, FigureWidth, Inline, List, Section, SectionKind, Table, plain_text,
+    Block, Container, Document, Figure, FigureWidth, Inline, List, Section, SectionKind, Table,
+    plain_text,
 };
+use rgost_core::typography::bind_units;
 use rgost_core::{Mm, Profile, Pt};
 
 use crate::math;
@@ -81,13 +83,62 @@ struct Gen<'a, 'src> {
 
 impl<'a, 'src> Gen<'a, 'src> {
     fn blocks(&mut self, blocks: &'a [Block<'src>], depth: usize) {
-        for block in blocks {
-            self.block(block, depth);
+        let mut iter = blocks.iter().peekable();
+        while let Some(block) = iter.next() {
+            // Пояснения сразу за рисунком — подрисуночный текст: он стоит
+            // между рисунком и словом «Рисунок» (п. 6.9.4).
+            match (block, iter.peek()) {
+                (Block::Figure(f), Some(Block::Where(c))) => {
+                    self.figure(f, Some(c), depth);
+                    iter.next();
+                }
+                _ => self.block(block, depth),
+            }
             self.out.push('\n');
             if depth == 1 {
                 self.started = true;
             }
         }
+    }
+
+    fn figure(
+        &mut self,
+        f: &'a Figure<'src>,
+        explanation: Option<&'a Container<'src>>,
+        depth: usize,
+    ) {
+        self.span = f.span;
+        let caption = self.inlines(&f.caption);
+        let number = str_lit(&number_text(f.number.as_ref()));
+        let width = match f.width {
+            None => "75%".to_owned(),
+            Some(FigureWidth::Fraction(part)) => format!("{:.1}%", part * 100.0),
+            Some(FigureWidth::Absolute(mm)) => format!("{:.1}mm", mm.0),
+        };
+        let image = if self.root.join(f.src.as_ref()).is_file() {
+            format!("fit-image({}, {width})", str_lit(&f.src))
+        } else {
+            self.diags.push(Diagnostic::warning(
+                "render::missing-image",
+                format!("файл изображения не найден: {}", f.src),
+                f.span,
+            ));
+            format!("missing-image({})", str_lit(&f.src))
+        };
+        let explanation = match explanation {
+            Some(c) => {
+                let saved = std::mem::take(&mut self.out);
+                self.blocks(&c.children, depth + 1);
+                let text = std::mem::replace(&mut self.out, saved);
+                format!("[\n{text}]")
+            }
+            None => "none".to_owned(),
+        };
+        let _ = writeln!(
+            self.out,
+            "#gost-figure(number: {number}, caption: [{caption}], explanation: {explanation})[{}#{image}]",
+            anchor(f.span)
+        );
     }
 
     fn block(&mut self, block: &'a Block<'src>, depth: usize) {
@@ -102,31 +153,7 @@ impl<'a, 'src> Gen<'a, 'src> {
             }
             Block::List(l) => self.list(l, 0),
             Block::Table(t) => self.table(t),
-            Block::Figure(f) => {
-                self.span = f.span;
-                let caption = self.inlines(&f.caption);
-                let number = str_lit(&number_text(f.number.as_ref()));
-                let width = match f.width {
-                    None => "75%".to_owned(),
-                    Some(FigureWidth::Fraction(part)) => format!("{:.1}%", part * 100.0),
-                    Some(FigureWidth::Absolute(mm)) => format!("{:.1}mm", mm.0),
-                };
-                let image = if self.root.join(f.src.as_ref()).is_file() {
-                    format!("fit-image({}, {width})", str_lit(&f.src))
-                } else {
-                    self.diags.push(Diagnostic::warning(
-                        "render::missing-image",
-                        format!("файл изображения не найден: {}", f.src),
-                        f.span,
-                    ));
-                    format!("missing-image({})", str_lit(&f.src))
-                };
-                let _ = writeln!(
-                    self.out,
-                    "#gost-figure(number: {number}, caption: [{caption}])[{}#{image}]",
-                    anchor(f.span)
-                );
-            }
+            Block::Figure(f) => self.figure(f, None, depth),
             Block::Formula(f) => {
                 let converted = math::latex_to_typst(&f.tex);
                 for w in converted.warnings {
@@ -301,7 +328,7 @@ impl<'a, 'src> Gen<'a, 'src> {
         let mut out = String::new();
         for item in items {
             match item {
-                Inline::Text(t) => out.push_str(&escape(t)),
+                Inline::Text(t) => out.push_str(&escape(&bind_units(t))),
                 Inline::Emph(c) => {
                     let _ = write!(out, "#emph[{}];", self.inlines(c));
                 }

@@ -84,7 +84,7 @@ pub fn export(doc: &Document<'_>, profile: &Profile, root: &Path) -> Result<Expo
 <w:document {W_NS}><w:body>"#
     );
     if title_page {
-        document.push_str(&frame::title_page(&doc.meta, year));
+        document.push_str(&frame::title_page(&doc.meta, year, frame));
         // Титульный лист — отдельный раздел без рамки и колонтитулов.
         document.push_str(&format!(
             r#"<w:p><w:pPr><w:sectPr><w:footnotePr><w:numRestart w:val="eachPage"/></w:footnotePr>{pg}</w:sectPr></w:pPr></w:p>"#

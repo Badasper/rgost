@@ -74,7 +74,9 @@ fn content_and_frame() {
     for needed in [
         "1 </w:t>",
         "Общие положения",
-        "Таблица 1 — Перечень полей заказа",
+        // «Таблица» — отдельным фрагментом с разрядкой (п. 6.8.2).
+        r#"<w:spacing w:val="40"/></w:rPr><w:t>Таблица</w:t>"#,
+        " 1 — Перечень полей заказа",
         "Рисунок 1 — Структурная схема системы",
         "TOC \\o",
         "w:titlePg",
@@ -99,7 +101,7 @@ fn content_and_frame() {
     assert!(form2a.contains(" PAGE ") && !form2a.contains("NUMPAGES"));
     assert!(part(&all, "word/header1.xml").contains("v:rect"));
     let footnotes = part(&all, "word/footnotes.xml");
-    assert!(footnotes.contains("Договор № 42"));
+    assert!(footnotes.contains("Договор №\u{a0}42"));
 }
 
 #[test]

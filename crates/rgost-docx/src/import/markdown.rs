@@ -343,9 +343,12 @@ impl Converter<'_, '_> {
             }
         }
         if let Some(m) = FIGURE_CAPTION.captures(&flat) {
+            // Подрисуночный текст стоит между рисунком и подписью (п. 6.9.4).
+            let back = usize::from(matches!(self.blocks.last(), Some(Block::Where(_))));
+            let at = self.blocks.len().checked_sub(1 + back);
             if let Some(Block::Figure {
                 number, caption, ..
-            }) = self.blocks.last_mut()
+            }) = at.and_then(|i| self.blocks.get_mut(i))
                 && number.is_none()
             {
                 *number = Some(m[1].to_owned());
@@ -1073,15 +1076,33 @@ fn metadata(front: &[&Para], pkg: &Package, notes: &mut Notes) -> Meta {
         ("нормоконтрол", "norm_control"),
         ("н. контр", "norm_control"),
     ];
+    // С основной надписью гриф «Утверждаю» на титульном листе — отдельный
+    // человек (п. 8.9: подписи из основной надписи не повторяют).
+    let has_stamp = !pkg.stamp_tables.is_empty();
     for (i, line) in lines.iter().enumerate() {
         let low = line.to_lowercase();
-        let Some((_, key)) = title_roles.iter().find(|(r, _)| low.contains(r)) else {
+        let Some((role, key)) = title_roles.iter().find(|(r, _)| low.contains(r)) else {
             continue;
         };
-        if let Some(name) = lines[i..lines.len().min(i + 7)]
-            .iter()
-            .find_map(|l| person(l))
-        {
+        let window = &lines[i..lines.len().min(i + 7)];
+        let Some(at) = window.iter().position(|l| person(l).is_some()) else {
+            continue;
+        };
+        let name = person(&window[at]).unwrap_or_default();
+        if *key == "approver" && has_stamp && *role == "утверждаю" {
+            meta.signatures.entry("title_approver").or_insert(name);
+            // Должность — строки между грифом и фамилией.
+            let position: Vec<&str> = window[1..at]
+                .iter()
+                .map(String::as_str)
+                .filter(|l| !l.chars().all(|c| matches!(c, '_' | ' ' | '.')))
+                .collect();
+            if !position.is_empty() {
+                meta.signatures
+                    .entry("title_approver_position")
+                    .or_insert(position.join(" "));
+            }
+        } else {
             meta.signatures.entry(key).or_insert(name);
         }
     }
@@ -1484,10 +1505,16 @@ fn front_matter(meta: &Meta, per_section: bool) -> String {
         "tech_control",
         "norm_control",
         "approver",
+        "title_approver",
+        "title_approver_position",
     ] {
         match meta.signatures.get(key) {
             Some(name) => out.push_str(&format!("{key} = {}\n", toml_str(name))),
-            None if key != "tech_control" => {
+            None if !matches!(
+                key,
+                "tech_control" | "title_approver" | "title_approver_position"
+            ) =>
+            {
                 out.push_str(&format!("{key} = \"Фамилия И. О.\"\n"));
             }
             None => {}

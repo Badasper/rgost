@@ -38,7 +38,7 @@ expression: markup
 
 #section(level: 2, new-page: false)[1.2 #metadata(752)<rgost-src>Основания для разработки]
 
-#metadata(803)<rgost-src>Работы выполняют на основании договора#footnote[#metadata(892)<rgost-src>Договор № 42 от 01.09.2026.];.
+#metadata(803)<rgost-src>Работы выполняют на основании договора#footnote[#metadata(892)<rgost-src>Договор № 42 от 01.09.2026.];.
 
 
 
@@ -92,7 +92,7 @@ expression: markup
 
 #note([#metadata(1993)<rgost-src>Скидки в формуле (1) не учитываются.])
 
-#gost-figure(number: "1", caption: [Структурная схема системы])[#metadata(2076)<rgost-src>#fit-image("img/scheme.svg", 75%)]
+#gost-figure(number: "1", caption: [Структурная схема системы], explanation: none)[#metadata(2076)<rgost-src>#fit-image("img/scheme.svg", 75%)]
 
 #metadata(2158)<rgost-src>Подробная схема приведена в приложении А, см. также 1.1.
 
@@ -109,11 +109,11 @@ expression: markup
   caption: [#metadata(2480)<rgost-src>Порты подключения],
   columns: 2,
   header: ([Порт],[Назначение],),
-  rows: (([443],[HTTPS],),),
+  rows: (([80],[HTTP],),([443],[HTTPS],),),
 )
 
-#gost-formula(number: "А.1")[#metadata(2616)<rgost-src>$ t = s slash v $]
+#gost-formula(number: "А.1")[#metadata(2638)<rgost-src>$ t = s slash v $]
 
 
 
-#change-log(new-page: true)[#metadata(2633)<rgost-src>Лист регистрации изменений]
+#change-log(new-page: true)[#metadata(2655)<rgost-src>Лист регистрации изменений]

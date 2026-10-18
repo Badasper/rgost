@@ -265,7 +265,10 @@ pub fn footer_page_number() -> String {
 
 /// Титульный лист (упрощённо, как в PDF): «Утверждаю», организация,
 /// наименование, вид и обозначение документа, «Разработал», год.
-pub fn title_page(meta: &Metadata, year: i32) -> String {
+///
+/// Подписи из основной надписи не повторяются (п. 8.9, поле 8): при рамке гриф
+/// «Утверждаю» — из `title_approver`, «Разработал» не выводится.
+pub fn title_page(meta: &Metadata, year: i32, frame: bool) -> String {
     let d = &meta.document;
     let s = &meta.signatures;
     let p = |text: &str, size: u32, bold: bool, before: i64| {
@@ -282,8 +285,14 @@ pub fn title_page(meta: &Metadata, year: i32) -> String {
         )
     };
     let mut x = String::new();
-    if let Some(approver) = s.get("approver") {
+    let approver = s
+        .get("title_approver")
+        .or_else(|| s.get("approver").filter(|_| !frame));
+    if let Some(approver) = approver {
         x.push_str(&right("УТВЕРЖДАЮ"));
+        if let Some(position) = s.get("title_approver_position") {
+            x.push_str(&right(position));
+        }
         x.push_str(&right(&format!("____________ {approver}")));
         x.push_str(&right(&format!("«___» ____________ {year} г.")));
     }
@@ -291,7 +300,7 @@ pub fn title_page(meta: &Metadata, year: i32) -> String {
     x.push_str(&p(&opt(&d.title).to_uppercase(), 32, true, 1200));
     x.push_str(&p(&opt(&d.subtitle), 28, false, 360));
     x.push_str(&p(&opt(&d.designation), 28, false, 360));
-    if let Some(developer) = s.get("developer") {
+    if let Some(developer) = s.get("developer").filter(|_| !frame) {
         x.push_str(
             r#"<w:p><w:pPr><w:pStyle w:val="NoIndent"/><w:spacing w:before="3000"/><w:ind w:left="5103"/></w:pPr><w:r><w:t>РАЗРАБОТАЛ</w:t></w:r></w:p>"#,
         );

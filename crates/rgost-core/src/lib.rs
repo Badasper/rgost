@@ -9,6 +9,7 @@ pub mod metadata;
 pub mod numbering;
 pub mod output;
 pub mod profile;
+pub mod typography;
 pub mod units;
 
 pub use profile::{Profile, ProfileError};

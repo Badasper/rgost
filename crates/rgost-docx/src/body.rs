@@ -13,6 +13,7 @@ use rgost_core::ir::{
     Block, Container, Document, Figure, Formula, Inline, List, Section, SectionKind, Table,
     plain_text,
 };
+use rgost_core::typography::bind_units;
 
 use crate::styles::text_width_twips;
 use crate::xml::{border_eighths, emu, esc, para, run, tw};
@@ -103,10 +104,32 @@ impl<'a, 'src> Builder<'a, 'src> {
     }
 
     fn blocks(&mut self, blocks: &'a [Block<'src>], depth: u8, list_depth: usize) {
-        for block in blocks {
-            self.block(block, depth, list_depth);
+        let mut iter = blocks.iter().peekable();
+        while let Some(block) = iter.next() {
+            // Подрисуночный текст — между рисунком и подписью (п. 6.9.4).
+            match (block, iter.peek()) {
+                (Block::Figure(f), Some(Block::Where(c))) => {
+                    self.figure_image(f);
+                    self.where_block(c, depth, list_depth);
+                    self.figure_caption(f);
+                    iter.next();
+                }
+                _ => self.block(block, depth, list_depth),
+            }
             if depth == 1 {
                 self.started = true;
+            }
+        }
+    }
+
+    fn where_block(&mut self, c: &'a Container<'src>, depth: u8, list_depth: usize) {
+        for child in &c.children {
+            match child {
+                Block::Paragraph(p) => {
+                    let runs = self.inlines(&p.content, false, false);
+                    self.out.push_str(&para("NoIndent", &runs));
+                }
+                other => self.block(other, depth, list_depth),
             }
         }
     }
@@ -121,20 +144,13 @@ impl<'a, 'src> Builder<'a, 'src> {
             }
             Block::List(l) => self.list(l, list_depth),
             Block::Table(t) => self.table(t),
-            Block::Figure(f) => self.figure(f),
+            Block::Figure(f) => {
+                self.figure_image(f);
+                self.figure_caption(f);
+            }
             Block::Formula(f) => self.formula(f),
             Block::Note(c) => self.note(c),
-            Block::Where(c) => {
-                for child in &c.children {
-                    match child {
-                        Block::Paragraph(p) => {
-                            let runs = self.inlines(&p.content, false, false);
-                            self.out.push_str(&para("NoIndent", &runs));
-                        }
-                        other => self.block(other, depth, list_depth),
-                    }
-                }
-            }
+            Block::Where(c) => self.where_block(c, depth, list_depth),
             Block::Code(c) => {
                 for line in c.text.lines() {
                     self.out.push_str(&para("Code", &run(line, false, false)));
@@ -295,9 +311,13 @@ impl<'a, 'src> Builder<'a, 'src> {
             Some(c) => format!(" — {}", plain_text(c)),
             None => String::new(),
         };
+        // «Таблица» — разреженным шрифтом (п. 6.8.2).
         self.out.push_str(&para(
             "TableCaption",
-            &run(&format!("Таблица {number}{caption}"), false, false),
+            &format!(
+                r#"<w:r><w:rPr><w:spacing w:val="40"/></w:rPr><w:t>Таблица</w:t></w:r>{}"#,
+                run(&format!(" {number}{caption}"), false, false)
+            ),
         ));
         let columns = t
             .header
@@ -334,8 +354,14 @@ impl<'a, 'src> Builder<'a, 'src> {
                     .get(i)
                     .map(|c| self.inlines(c, false, false))
                     .unwrap_or_default();
+                // Значения — по центру графы, боковик — слева (п. 6.8.22).
+                let jc = if i == 0 && columns > 1 {
+                    "left"
+                } else {
+                    "center"
+                };
                 x.push_str(&format!(
-                    r#"<w:tc><w:tcPr><w:tcW w:w="{col}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:pStyle w:val="TableText"/></w:pPr>{runs}</w:p></w:tc>"#
+                    r#"<w:tc><w:tcPr><w:tcW w:w="{col}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:pStyle w:val="TableText"/><w:jc w:val="{jc}"/></w:pPr>{runs}</w:p></w:tc>"#
                 ));
             }
             x.push_str("</w:tr>");
@@ -347,9 +373,17 @@ impl<'a, 'src> Builder<'a, 'src> {
             .push_str(r#"<w:p><w:pPr><w:pStyle w:val="NoIndent"/></w:pPr></w:p>"#);
     }
 
-    fn figure(&mut self, f: &'a Figure<'src>) {
-        self.span = f.span;
+    fn figure_caption(&mut self, f: &'a Figure<'src>) {
         let number = f.number.as_ref().map(|n| n.to_string()).unwrap_or_default();
+        let caption = plain_text(&f.caption);
+        self.out.push_str(&para(
+            "FigureCaption",
+            &run(&format!("Рисунок {number} — {caption}"), false, false),
+        ));
+    }
+
+    fn figure_image(&mut self, f: &'a Figure<'src>) {
+        self.span = f.span;
         let caption = plain_text(&f.caption);
         let path = self.root.join(f.src.as_ref());
         let file = std::fs::read(&path).ok();
@@ -392,10 +426,6 @@ impl<'a, 'src> Builder<'a, 'src> {
             }
         };
         self.out.push_str(&para("Figure", &picture));
-        self.out.push_str(&para(
-            "FigureCaption",
-            &run(&format!("Рисунок {number} — {caption}"), false, false),
-        ));
     }
 
     /// Формула текстом по центру и номер у правого края (табуляции стиля).
@@ -453,7 +483,7 @@ impl<'a, 'src> Builder<'a, 'src> {
         let mut out = String::new();
         for item in items {
             match item {
-                Inline::Text(t) => out.push_str(&run(t, bold, italic)),
+                Inline::Text(t) => out.push_str(&run(&bind_units(t), bold, italic)),
                 Inline::Emph(c) => out.push_str(&self.inlines(c, bold, true)),
                 Inline::Strong(c) => out.push_str(&self.inlines(c, true, italic)),
                 Inline::Sub(c) | Inline::Sup(c) => {

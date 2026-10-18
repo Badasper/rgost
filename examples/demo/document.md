@@ -11,6 +11,8 @@ developer = "Иванов И. И."
 checker = "Петров П. П."
 norm_control = "Сидоров С. С."
 approver = "Кузнецов К. К."
+title_approver = "Смирнов А. В."
+title_approver_position = "Главный инженер ООО «Заказчик»"
 +++
 
 # Содержание {.unnumbered}

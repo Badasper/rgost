@@ -153,6 +153,10 @@
 // Рамка, основная надпись и дополнительные графы на листах начиная с `first`.
 #let frame-layer(p, meta, first) = context {
   let pg = here().page()
+  // Титульный лист — без рамки, но с графами 19–23 (п. 8.9, поле 9).
+  if pg < first {
+    margin-graphs(p, false)
+  }
   if pg >= first {
     let f = p.frame
     place(top + left, dx: f.left, dy: f.top, rect(
@@ -177,10 +181,14 @@
 }
 
 // Блок подписи на титульном листе.
-#let sign-block(head, name, year) = block(width: 80mm, {
+#let sign-block(head, name, year, position: none) = block(width: 80mm, {
   set align(left)
   upper(head)
   v(4mm)
+  if position != none {
+    position
+    v(2mm)
+  }
   box(width: 35mm, height: 0.8em, stroke: (bottom: thin))
   h(2mm)
   name
@@ -190,15 +198,18 @@
   [ #year г.]
 })
 
-// Титульный лист (раздел 8 стандарта, упрощённо).
-#let make-title-page(meta, year) = {
+// Титульный лист (раздел 8 стандарта, упрощённо). Подписи из основной
+// надписи на титульном листе не повторяют (п. 8.9, поле 8): с рамкой гриф
+// «Утверждаю» берётся из `title_approver`, «Разработал» не выводится.
+#let make-title-page(meta, year, frame) = {
   set par(first-line-indent: 0mm, justify: false)
   let s = meta.signatures
+  let approver = if "title_approver" in s { s.title_approver } else if not frame and "approver" in s { s.approver }
   grid(
     columns: (1fr, 1fr),
     column-gutter: 10mm,
-    align(left, if "agreed" in s { sign-block([Согласовано], s.agreed, year) }),
-    align(right, if "approver" in s { sign-block([Утверждаю], s.approver, year) }),
+    align(left, if "agreed" in s { sign-block([Согласовано], s.agreed, year, position: s.at("agreed_position", default: none)) }),
+    align(right, if approver != none { sign-block([Утверждаю], approver, year, position: s.at("title_approver_position", default: none)) }),
   )
   v(1fr)
   align(center, {
@@ -217,7 +228,7 @@
     }
   })
   v(1fr)
-  if "developer" in s {
+  if not frame and "developer" in s {
     align(right, sign-block([Разработал], s.developer, year))
   }
   v(1fr)
@@ -291,7 +302,7 @@
 
   cfg.update(p)
   if title-page {
-    make-title-page(meta, year)
+    make-title-page(meta, year, frame)
     pagebreak()
   }
   if frame {
@@ -377,8 +388,9 @@
 #let gost-table(number: none, caption: none, columns: 1, header: (), rows: ()) = context {
   let p = cfg.get()
   let start = here().page()
+  // «Таблица» — разреженным шрифтом (п. 6.8.2, Изм. № 2).
   block(sticky: true, par(first-line-indent: 0mm, justify: false, {
-    [Таблица #number]
+    [#text(tracking: 0.25em)[Таблица] #number]
     if caption != none [ — #caption]
   }))
   set text(size: p.font.small_size)
@@ -388,7 +400,8 @@
     columns: (1fr,) * columns,
     inset: (x: 1.5mm, y: pad-y),
     stroke: thin,
-    align: left + horizon,
+    // Значения — по центру графы и строки (п. 6.8.22); боковик — слева.
+    align: (x, _) => if x == 0 and columns > 1 { left + horizon } else { center + horizon },
     table.header(
       // Первая строка головки видна только на перенесённых частях.
       table.cell(colspan: columns, stroke: none, inset: 0mm, align: left, context {
@@ -404,11 +417,19 @@
   ))
 }
 
-// Рисунок (п. 6.9): по центру, «Рисунок N — Наименование» под ним.
-#let gost-figure(number: none, caption: none, body) = block(width: 100%, breakable: false, {
+// Рисунок (п. 6.9): по центру; подрисуночный текст, затем «Рисунок N —
+// Наименование» (п. 6.9.4).
+#let gost-figure(number: none, caption: none, explanation: none, body) = block(width: 100%, breakable: false, {
   set par(first-line-indent: 0mm, justify: false)
   align(center, body)
   v(2mm)
+  if explanation != none {
+    block(width: 100%, {
+      set par(justify: true)
+      explanation
+    })
+    v(1mm)
+  }
   align(center, {
     [Рисунок #number]
     if caption != none [ — #caption]

@@ -21,6 +21,8 @@ pub fn all_rules() -> Vec<Box<dyn Rule>> {
         Box::new(HeadingCapital),
         Box::new(HeadingLevel),
         Box::new(TableRef),
+        Box::new(TableSize),
+        Box::new(FigureRef),
         Box::new(AppendixRef),
         Box::new(AppendixOrder),
         Box::new(RefWord),
@@ -237,6 +239,81 @@ impl Rule for TableRef {
                     .with_note("добавьте метку в подпись: `Table: Наименование {#tbl:имя}` и сошлитесь на неё"),
                 ),
             }
+        });
+    }
+}
+
+/// Не менее двух граф и двух строк в таблице (п. 6.8.1, Изм. № 2).
+struct TableSize;
+
+impl Rule for TableSize {
+    fn code(&self) -> &'static str {
+        "gost::table-size"
+    }
+    fn clause(&self) -> &'static str {
+        "п. 6.8.1"
+    }
+    fn summary(&self) -> &'static str {
+        "в таблице не менее двух граф и не менее двух строк"
+    }
+    fn check(&self, cx: &Context<'_, '_>, out: &mut Vec<Diagnostic>) {
+        walk::blocks(&cx.doc.body, &mut |block| {
+            let Block::Table(t) = block else { return };
+            let columns = t
+                .header
+                .len()
+                .max(t.rows.iter().map(Vec::len).max().unwrap_or(0));
+            let rows = t.rows.len();
+            if columns >= 2 && rows >= 2 {
+                return;
+            }
+            let number = t.number.as_ref().map(|n| n.to_string()).unwrap_or_default();
+            out.push(
+                Diagnostic::warning(
+                    self.code(),
+                    format!(
+                        "в таблице {number} граф: {columns}, строк: {rows} — нужно не менее двух"
+                    ),
+                    t.span,
+                )
+                .with_note("малый цифровой материал дают текстом, колонками (п. 6.8.26)"),
+            );
+        });
+    }
+}
+
+/// На каждый рисунок есть ссылка (п. 6.9.3).
+struct FigureRef;
+
+impl Rule for FigureRef {
+    fn code(&self) -> &'static str {
+        "gost::figure-ref"
+    }
+    fn clause(&self) -> &'static str {
+        "п. 6.9.3"
+    }
+    fn summary(&self) -> &'static str {
+        "на все нумерованные рисунки даны ссылки в тексте"
+    }
+    fn check(&self, cx: &Context<'_, '_>, out: &mut Vec<Diagnostic>) {
+        let used = referenced(cx);
+        walk::blocks(&cx.doc.body, &mut |block| {
+            let Block::Figure(f) = block else { return };
+            let number = f.number.as_ref().map(|n| n.to_string()).unwrap_or_default();
+            let note = match &f.label {
+                Some(label) if used.contains(label.as_str()) => return,
+                Some(label) => format!("сошлитесь на него: «на рисунке @{}»", label.as_str()),
+                None => "добавьте метку: `![Наименование](файл){#fig:имя}` и сошлитесь на неё"
+                    .to_owned(),
+            };
+            out.push(
+                Diagnostic::warning(
+                    self.code(),
+                    format!("на рисунок {number} нет ссылки в тексте"),
+                    f.span,
+                )
+                .with_note(note),
+            );
         });
     }
 }
@@ -647,13 +724,43 @@ mod tests {
         assert_clean("# Раздел\n\n## Подраздел\n\n### Пункт\n");
     }
 
-    const TABLE: &str = "Table: Т {#tbl:t}\n\n| a |\n|---|\n| 1 |\n";
+    const TABLE: &str = "Table: Т {#tbl:t}\n\n| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n";
 
     #[test]
     fn table_ref() {
         assert_eq!(codes(&format!("# Р\n\n{TABLE}")), ["gost::table-ref"]);
-        assert_eq!(codes("# Р\n\n| a |\n|---|\n| 1 |\n"), ["gost::table-ref"]);
+        assert_eq!(
+            codes("# Р\n\n| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n"),
+            ["gost::table-ref"]
+        );
         assert_clean(&format!("# Р\n\nСм. таблицу @tbl:t.\n\n{TABLE}"));
+    }
+
+    #[test]
+    fn table_size() {
+        assert_eq!(
+            codes("# Р\n\nВ таблице @tbl:t.\n\nTable: Т {#tbl:t}\n\n| a |\n|---|\n| 1 |\n| 2 |\n"),
+            ["gost::table-size"],
+            "одна графа"
+        );
+        assert_eq!(
+            codes(
+                "# Р\n\nВ таблице @tbl:t.\n\nTable: Т {#tbl:t}\n\n| a | b |\n|---|---|\n| 1 | 2 |\n"
+            ),
+            ["gost::table-size"],
+            "одна строка"
+        );
+        assert_clean(&format!("# Р\n\nВ таблице @tbl:t.\n\n{TABLE}"));
+    }
+
+    #[test]
+    fn figure_ref() {
+        assert_eq!(
+            codes("# Р\n\n![Схема](a.png){#fig:a}\n"),
+            ["gost::figure-ref", "gost::unused-label"]
+        );
+        assert_eq!(codes("# Р\n\n![Схема](a.png)\n"), ["gost::figure-ref"]);
+        assert_clean("# Р\n\nНа рисунке @fig:a.\n\n![Схема](a.png){#fig:a}\n");
     }
 
     #[test]
@@ -684,7 +791,7 @@ mod tests {
         );
         // слово может стоять через одну ссылку: «в таблицах @tbl:a и @tbl:b»
         assert_clean(&format!(
-            "# Р\n\nВ таблицах @tbl:t и @tbl:u.\n\n{TABLE}\nTable: У {{#tbl:u}}\n\n| b |\n|---|\n| 2 |\n"
+            "# Р\n\nВ таблицах @tbl:t и @tbl:u.\n\n{TABLE}\nTable: У {{#tbl:u}}\n\n| b | c |\n|---|---|\n| 2 | 3 |\n| 4 | 5 |\n"
         ));
         // ссылка на раздел — без слова
         assert_clean("# Р {#sec:r}\n\nСм. @sec:r.\n");
@@ -717,7 +824,9 @@ mod tests {
             "# Р\n\nОт минус 5 до плюс 10, не менее 10 %, № 42, диапазон 10-20, $x > y$, `a = b`.\n",
         );
         // в таблицах знаки допустимы
-        assert_clean("# Р\n\nВ таблице @tbl:t.\n\nTable: Т {#tbl:t}\n\n| t |\n|---|\n| -5 |\n");
+        assert_clean(
+            "# Р\n\nВ таблице @tbl:t.\n\nTable: Т {#tbl:t}\n\n| t | u |\n|---|---|\n| -5 | 1 |\n| 2 | 3 |\n",
+        );
     }
 
     #[test]
