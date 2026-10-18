@@ -27,7 +27,7 @@ enum Format {
 }
 
 /// Действие в окне проблем: номер замечания в отчёте.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Problem {
     Jump(usize),
     MuteHere(usize),
@@ -624,55 +624,9 @@ impl App {
             ui.label(RichText::new("Замечаний нет").weak());
             return;
         }
-        let index = rgost::LineIndex::new(&report.source);
         // Отладка: «щелчок» по проблеме из этого же окна — путь как у мыши.
-        let mut action = self.pending_problem.take().map(Problem::Jump);
-        egui::ScrollArea::vertical()
-            .id_salt("problems")
-            .auto_shrink(false)
-            .show(ui, |ui| {
-                for (i, d) in report.diagnostics.iter().enumerate() {
-                    let (line, col) = index.line_col(d.span.start);
-                    let color = match d.severity {
-                        Severity::Error => err_color(ui),
-                        Severity::Warning => warn_color(ui),
-                    };
-                    let clause = d.clause.map(|c| format!(" · {c}")).unwrap_or_default();
-                    let row = ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(format!("{line}:{col}")).monospace().weak());
-                        ui.label(RichText::new("•").strong().color(color));
-                        ui.label(&d.message);
-                        ui.label(RichText::new(format!("{}{clause}", d.code)).weak().small());
-                    });
-                    let row = row.response.interact(egui::Sense::click());
-                    let row = match &d.note {
-                        Some(note) => row.on_hover_text(note),
-                        None => row,
-                    };
-                    if row.clicked() {
-                        action = Some(Problem::Jump(i));
-                    }
-                    ui.horizontal(|ui| {
-                        ui.add_space(24.0);
-                        if d.span.end > 0
-                            && ui
-                                .small_button("Заглушить здесь")
-                                .on_hover_text("комментарий <!-- rgost-allow: … --> у этой строки")
-                                .clicked()
-                        {
-                            action = Some(Problem::MuteHere(i));
-                        }
-                        if ui
-                            .small_button("Во всём документе")
-                            .on_hover_text("код правила в [lint] allow метаданных +++")
-                            .clicked()
-                        {
-                            action = Some(Problem::MuteAll(i));
-                        }
-                    });
-                    ui.add_space(4.0);
-                }
-            });
+        let pending = self.pending_problem.take().map(Problem::Jump);
+        let action = problem_list(ui, report).0.or(pending);
         if let Some(action) = action {
             self.problem_action(ui.ctx(), action);
         }
@@ -1055,6 +1009,85 @@ impl App {
     }
 }
 
+/// Список проблем. Строка кликабельна целиком: выделение текста в окне
+/// отключено, иначе подпись забирает щелчок себе (выделяет текст), и строка
+/// его не получает. Возвращает действие и прямоугольники строк (для тестов).
+fn problem_list(ui: &mut egui::Ui, report: &CheckReport) -> (Option<Problem>, Vec<egui::Rect>) {
+    ui.style_mut().interaction.selectable_labels = false;
+    let index = rgost::LineIndex::new(&report.source);
+    let mut action = None;
+    let mut rows = Vec::new();
+    egui::ScrollArea::vertical()
+        .id_salt("problems")
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            for (i, d) in report.diagnostics.iter().enumerate() {
+                let (line, col) = index.line_col(d.span.start);
+                let color = match d.severity {
+                    Severity::Error => err_color(ui),
+                    Severity::Warning => warn_color(ui),
+                };
+                let clause = d.clause.map(|c| format!(" · {c}")).unwrap_or_default();
+                let row = ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(format!("{line}:{col}")).monospace().weak());
+                    ui.label(RichText::new("•").strong().color(color));
+                    ui.label(&d.message);
+                    ui.label(RichText::new(format!("{}{clause}", d.code)).weak().small());
+                });
+                let row = row
+                    .response
+                    .interact(egui::Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                if row.hovered() {
+                    ui.painter().rect_filled(
+                        row.rect.expand(2.0),
+                        3.0,
+                        ui.visuals()
+                            .widgets
+                            .hovered
+                            .weak_bg_fill
+                            .gamma_multiply(0.5),
+                    );
+                }
+                rows.push(row.rect);
+                let row = match &d.note {
+                    Some(note) => row.on_hover_text(note),
+                    None => row,
+                };
+                if row.clicked() {
+                    action = Some(Problem::Jump(i));
+                }
+                ui.horizontal(|ui| {
+                    ui.add_space(24.0);
+                    if ui
+                        .small_button("Перейти")
+                        .on_hover_text("выделить место проблемы в тексте")
+                        .clicked()
+                    {
+                        action = Some(Problem::Jump(i));
+                    }
+                    if d.span.end > 0
+                        && ui
+                            .small_button("Заглушить здесь")
+                            .on_hover_text("комментарий <!-- rgost-allow: … --> у этой строки")
+                            .clicked()
+                    {
+                        action = Some(Problem::MuteHere(i));
+                    }
+                    if ui
+                        .small_button("Во всём документе")
+                        .on_hover_text("код правила в [lint] allow метаданных +++")
+                        .clicked()
+                    {
+                        action = Some(Problem::MuteAll(i));
+                    }
+                });
+                ui.add_space(4.0);
+            }
+        });
+    (action, rows)
+}
+
 /// Разметка исходника для `TextEdit`: подчёркивание мест замечаний цветом
 /// серьёзности. Места могли устареть на одну правку — берутся только те, что
 /// попадают в текст по границам символов.
@@ -1186,6 +1219,67 @@ impl eframe::App for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Настоящий щелчок мышью по тексту сообщения переходит к проблеме, а не
+    /// выделяет текст подписи (так было: щелчок до строки не доходил).
+    #[test]
+    fn click_on_problem_message_jumps() {
+        let src = "# Р\n\n![Схема](a.png){#fig:a}\n";
+        let report = CheckReport {
+            path: "doc.md".into(),
+            source: src.into(),
+            diagnostics: vec![
+                rgost::Diagnostic::warning(
+                    "gost::figure-ref",
+                    "на рисунок 1 нет ссылки в тексте",
+                    rgost::Span::new(7, 12),
+                ),
+                rgost::Diagnostic::warning(
+                    "gost::unused-label",
+                    "на метку #fig:a нет ссылок",
+                    rgost::Span::new(7, 12),
+                ),
+            ],
+        };
+        let ctx = egui::Context::default();
+        let frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(600.0, 400.0),
+                )),
+                ..Default::default()
+            };
+            let mut result = (None, Vec::new());
+            let mut out = ctx.run_ui(input, |ui| result = problem_list(ui, &report));
+            out.textures_delta.clear();
+            result
+        };
+        let (_, rows) = frame(Vec::new());
+        // Щёлкаем в середину второй строки — по тексту сообщения.
+        let at = rows[1].center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        frame(vec![egui::Event::PointerMoved(at), button(true)]);
+        let (action, _) = frame(vec![button(false)]);
+        assert_eq!(action, Some(Problem::Jump(1)));
+        // Кнопка «Перейти» — под строкой, слева.
+        let at = egui::pos2(rows[0].left() + 40.0, rows[0].bottom() + 12.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        frame(vec![egui::Event::PointerMoved(at), button(true)]);
+        let (action, _) = frame(vec![button(false)]);
+        assert_eq!(action, Some(Problem::Jump(0)), "кнопка «Перейти»");
+    }
 
     #[test]
     fn paste_image_event_is_picked_up_and_encoded() {
