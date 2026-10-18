@@ -4,6 +4,7 @@
 //! функция отсюда. Так агент через MCP проверяет тот же код, что запускает
 //! пользователь.
 
+pub mod allow;
 pub mod format;
 mod init;
 mod paste;
@@ -15,7 +16,7 @@ pub use paste::{
     IMAGE_DIR, PLACEHOLDER_CAPTION, PastedImage, image_extension, insert_block, save_pasted_image,
 };
 
-pub use rgost_core::diag::{Allow, Diagnostic, LineIndex, Severity};
+pub use rgost_core::diag::{Allow, Diagnostic, LineIndex, Severity, Span};
 pub use rgost_core::metadata::PdfA;
 pub use rgost_core::output::RenderError;
 pub use rgost_core::{Mm, Profile, ProfileError, Pt};
@@ -161,7 +162,9 @@ fn with_source<T>(
 }
 
 /// Убирает диагностики, отключённые в метаданных (`[lint] allow`) или
-/// комментарием `<!-- rgost-allow: ... -->` на той же или предыдущей строке.
+/// комментарием `<!-- rgost-allow: ... -->`. Комментарий отдельной строкой
+/// действует на свою строку и следующую; в конце строки с текстом — только
+/// на свою (иначе он заглушил бы и соседний пункт списка).
 fn apply_allows(
     src: &str,
     doc: &Document<'_>,
@@ -170,18 +173,24 @@ fn apply_allows(
 ) -> Vec<Diagnostic> {
     let index = LineIndex::new(src);
     let global = &doc.meta.lint.allow;
-    let local: Vec<(usize, &[String])> = allows
+    let local: Vec<(usize, usize, &[String])> = allows
         .iter()
-        .map(|a| (index.line_col(a.span.start).0, a.codes.as_slice()))
+        .map(|a| {
+            let line = index.line_col(a.span.start).0;
+            let line_start = src[..a.span.start].rfind('\n').map_or(0, |i| i + 1);
+            let trailing = !src[line_start..a.span.start].trim().is_empty();
+            let last = if trailing { line } else { line + 1 };
+            (line, last, a.codes.as_slice())
+        })
         .collect();
     diags.retain(|d| {
         if global.iter().any(|c| c == d.code) {
             return false;
         }
         let line = index.line_col(d.span.start).0;
-        !local
-            .iter()
-            .any(|(l, codes)| (*l == line || *l + 1 == line) && codes.iter().any(|c| c == d.code))
+        !local.iter().any(|(first, last, codes)| {
+            (*first..=*last).contains(&line) && codes.iter().any(|c| c == d.code)
+        })
     });
     diags.sort_by_key(|d| (d.span.start, d.code));
     diags

@@ -56,6 +56,35 @@ fn has_sublist(item: &ListItem<'_>) -> bool {
     item.blocks.iter().any(|b| matches!(b, Block::List(_)))
 }
 
+/// Первое слово в куске исходника — для замечания о прописной букве.
+fn first_word(src: &str, span: Span) -> Span {
+    let Some(text) = src.get(span.start..span.end) else {
+        return span;
+    };
+    let Some(start) = text.find(char::is_alphabetic) else {
+        return span;
+    };
+    let len = text[start..]
+        .find(|c: char| !c.is_alphabetic())
+        .unwrap_or(text.len() - start);
+    Span::new(span.start + start, span.start + start + len)
+}
+
+/// Последний знак куска исходника — для замечаний о знаке в конце.
+fn last_char(src: &str, span: Span) -> Span {
+    let Some(text) = src.get(span.start..span.end) else {
+        return span;
+    };
+    let trimmed = text.trim_end();
+    match trimmed.chars().next_back() {
+        Some(c) => Span::new(
+            span.start + trimmed.len() - c.len_utf8(),
+            span.start + trimmed.len(),
+        ),
+        None => span,
+    }
+}
+
 fn list_span(list: &List<'_>) -> Span {
     list.items
         .first()
@@ -88,7 +117,7 @@ impl Rule for ListIntro {
             let (message, span) = match (intro, found.intro) {
                 (Some(_), Some(p)) => (
                     "формулировка перед перечислениями должна кончаться двоеточием".to_owned(),
-                    p.span,
+                    last_char(cx.src, p.span),
                 ),
                 _ => (
                     "перед перечислениями нет формулировки с двоеточием".to_owned(),
@@ -141,7 +170,7 @@ impl Rule for ListItemCase {
                         Diagnostic::warning(
                             self.code(),
                             format!("перечисление начинается с прописной буквы: «{word}»"),
-                            p.span,
+                            first_word(cx.src, p.span),
                         )
                         .with_note("пишите со строчной; если прописная обязательна (имя собственное) — <!-- rgost-allow: gost::list-item-case -->"),
                     );
@@ -185,7 +214,7 @@ impl Rule for ListItemEnd {
                     } else {
                         "перечисление должно кончаться точкой с запятой"
                     };
-                    out.push(Diagnostic::warning(self.code(), message, p.span).with_note(
+                    out.push(Diagnostic::warning(self.code(), message, last_char(cx.src, p.span)).with_note(
                         "в одном перечислении может быть несколько предложений: внутри — точки, в конце — «;», у последнего перечисления — «.»",
                     ));
                 }
@@ -314,6 +343,22 @@ mod tests {
     #[test]
     fn single_item_list() {
         assert_eq!(codes("Есть:\n\n- одно.\n"), ["gost::list-min-items"]);
+    }
+
+    #[test]
+    fn diagnostics_point_at_word_and_last_sign_not_marker() {
+        let body = "Есть:\n\n- Система;\n- база;\n";
+        let src = format!("+++\n[document]\ndesignation = \"А.1\"\ntitle = \"Т\"\n+++\n\n{body}");
+        let mut parsed = rgost_parse::parse(&src);
+        rgost_core::numbering::number(&mut parsed.document, &Profile::default());
+        for d in crate::lint(&parsed.document, &src) {
+            let at = &src[d.span.start..d.span.end];
+            match d.code {
+                "gost::list-item-case" => assert_eq!(at, "Система"),
+                "gost::list-item-end" => assert_eq!(at, ";"),
+                _ => {}
+            }
+        }
     }
 
     #[test]

@@ -105,6 +105,53 @@ pub fn char_to_byte(text: &str, chars: usize) -> usize {
         .map_or(text.len(), |(byte, _)| byte)
 }
 
+/// Подчёркнутое место исходника: байты и номер замечания в отчёте.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mark {
+    /// Байты текста.
+    pub range: std::ops::Range<usize>,
+    /// Ошибка (иначе предупреждение).
+    pub error: bool,
+    /// Номер замечания в `CheckReport::diagnostics`.
+    pub diagnostic: usize,
+}
+
+/// Места замечаний для подчёркивания. Замечания ко всему документу (без
+/// места) пропускаются; длинные — обрезаются до конца первой строки, пустые —
+/// расширяются до символа. Отчёт мог прийти для чуть другой ревизии, поэтому
+/// всё подгоняется к границам символов текущего текста.
+pub fn marks(text: &str, diagnostics: &[rgost::Diagnostic]) -> Vec<Mark> {
+    let floor = |mut b: usize| {
+        b = b.min(text.len());
+        while !text.is_char_boundary(b) {
+            b -= 1;
+        }
+        b
+    };
+    diagnostics
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| d.span.end > 0)
+        .filter_map(|(i, d)| {
+            let start = floor(d.span.start);
+            let line_end = text[start..].find('\n').map_or(text.len(), |n| start + n);
+            let mut end = floor(d.span.end).min(line_end);
+            if end <= start {
+                end = text[start..]
+                    .chars()
+                    .next()
+                    .map_or(start, |c| start + c.len_utf8());
+                end = end.min(line_end);
+            }
+            (end > start).then(|| Mark {
+                range: start..end,
+                error: d.severity == rgost::Severity::Error,
+                diagnostic: i,
+            })
+        })
+        .collect()
+}
+
 /// Символ текста для байта `byte`; байт внутри символа или за концом текста
 /// (текст правили после вёрстки) сдвигается назад до границы.
 pub fn byte_to_char(text: &str, byte: usize) -> usize {
@@ -234,6 +281,27 @@ mod tests {
         assert_eq!(
             text.chars().skip(s).take(e - s).collect::<String>(),
             "Текст абзаца."
+        );
+    }
+
+    #[test]
+    fn marks_stay_on_one_line_and_inside_text() {
+        use rgost::{Diagnostic, Span};
+        let text = "Строка один\nстрока два";
+        let diags = [
+            Diagnostic::warning("a", "к документу", Span::default()),
+            Diagnostic::error("b", "абзац", Span::new(0, text.len())),
+            Diagnostic::warning("c", "точка", Span::new(3, 3)),
+            Diagnostic::warning("d", "за концом", Span::new(500, 600)),
+        ];
+        let m = marks(text, &diags);
+        assert_eq!(m.len(), 2, "{m:?}");
+        assert_eq!(&text[m[0].range.clone()], "Строка один");
+        assert!(m[0].error);
+        assert_eq!(
+            &text[m[1].range.clone()],
+            "т",
+            "середина «т» — к её началу, один символ"
         );
     }
 

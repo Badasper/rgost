@@ -12,7 +12,9 @@ use notify_debouncer_mini::notify::RecursiveMode;
 use notify_debouncer_mini::{DebounceEventResult, Debouncer, new_debouncer};
 use rgost::{Anchor, CheckReport, Engine, Severity};
 
-use crate::model::{DiskChange, Doc, anchor_rect, block_chars, char_to_byte, line_char_range};
+use crate::model::{
+    DiskChange, Doc, anchor_rect, block_chars, byte_to_char, char_to_byte, line_char_range,
+};
 use crate::worker::{Event, Job, PPI, Worker};
 
 /// Кнопка панели форматирования.
@@ -22,6 +24,14 @@ enum Format {
     Heading(u8),
     List(rgost::format::ListKind),
     Shift { deeper: bool },
+}
+
+/// Действие в окне проблем: номер замечания в отчёте.
+#[derive(Debug, Clone, Copy)]
+enum Problem {
+    Jump(usize),
+    MuteHere(usize),
+    MuteAll(usize),
 }
 
 /// Уровни заголовка в списке панели: уровень и подпись.
@@ -68,6 +78,12 @@ pub struct App {
     focus: Option<Anchor>,
     /// Прокрутить страницы к блоку под курсором в следующем кадре.
     scroll_to_focus: bool,
+    /// Окно проблем открыто.
+    problems_open: bool,
+    /// Замечание под правым щелчком — для контекстного меню.
+    menu_problem: Option<usize>,
+    /// Отладка: «щёлкнуть» по N-й проблеме (с 1), когда придёт вёрстка.
+    pending_problem: Option<usize>,
     ask_on_close: bool,
     watcher: Option<(FileWatcher, Receiver<()>)>,
     error: Option<String>,
@@ -99,6 +115,9 @@ impl App {
             cursor: None,
             focus: None,
             scroll_to_focus: false,
+            problems_open: true,
+            menu_problem: None,
+            pending_problem: None,
             ask_on_close: false,
             watcher: None,
             error: None,
@@ -114,6 +133,14 @@ impl App {
             .ok()
             .and_then(|n| n.parse().ok())
             .map(|line| line_char_range(&app.doc.text, line));
+        app.pending_problem = std::env::var("RGOST_DESKTOP_PROBLEM")
+            .ok()
+            .and_then(|n| n.parse::<usize>().ok())
+            .and_then(|n| n.checked_sub(1));
+        // На снимке видно только главное окно — окно проблем встраиваем в него.
+        if app.screenshot.is_some() {
+            cc.egui_ctx.set_embed_viewports(true);
+        }
         app.pending_click = std::env::var("RGOST_DESKTOP_CLICK").ok().and_then(|v| {
             let (page, y) = v.split_once(':')?;
             Some((page.parse().ok()?, y.parse().ok()?))
@@ -221,6 +248,9 @@ impl App {
                     self.status = format!("{pages} стр. · {elapsed_ms} мс");
                     self.report = Some(report);
                     self.failed = None;
+                    if let Some(i) = self.pending_problem.take() {
+                        self.problem_action(ctx, Problem::Jump(i));
+                    }
                 }
                 Event::Page {
                     revision,
@@ -517,13 +547,25 @@ impl App {
                 ui.label(&self.status);
                 if let Some(report) = &self.report {
                     // Значков ✖ и ⚠ нет во встроенных шрифтах egui — пишем словами.
-                    ui.label(
-                        RichText::new(format!("предупреждений {}", report.warnings()))
-                            .color(warn_color(ui)),
+                    let label = format!(
+                        "Проблемы: ошибок {}, предупреждений {}",
+                        report.errors(),
+                        report.warnings()
                     );
-                    ui.label(
-                        RichText::new(format!("ошибок {}", report.errors())).color(err_color(ui)),
-                    );
+                    let color = if report.errors() > 0 {
+                        err_color(ui)
+                    } else if report.warnings() > 0 {
+                        warn_color(ui)
+                    } else {
+                        ui.visuals().text_color()
+                    };
+                    if ui
+                        .selectable_label(self.problems_open, RichText::new(label).color(color))
+                        .on_hover_text("Открыть или закрыть окно проблем")
+                        .clicked()
+                    {
+                        self.problems_open = !self.problems_open;
+                    }
                 }
                 let state = if self.doc.is_dirty() {
                     "изменено"
@@ -560,43 +602,110 @@ impl App {
         }
     }
 
-    fn diagnostics(&mut self, ui: &mut egui::Ui) {
-        let Some(report) = &self.report else { return };
+    /// Окно проблем: список замечаний `check`. Щелчок — фокус в главное окно
+    /// на место проблемы; «Заглушить» — директива `rgost-allow` здесь или
+    /// `[lint] allow` во всём документе.
+    fn problems(&mut self, ui: &mut egui::Ui) {
+        let Some(report) = &self.report else {
+            ui.label(RichText::new("Документ ещё не проверен").weak());
+            return;
+        };
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("ошибок {}", report.errors())).color(err_color(ui)));
+            ui.label(
+                RichText::new(format!("предупреждений {}", report.warnings()))
+                    .color(warn_color(ui)),
+            );
+        });
+        ui.separator();
         if report.diagnostics.is_empty() {
             ui.label(RichText::new("Замечаний нет").weak());
             return;
         }
         let index = rgost::LineIndex::new(&report.source);
-        let mut jump = None;
+        let mut action = None;
         egui::ScrollArea::vertical()
-            .id_salt("diags")
+            .id_salt("problems")
+            .auto_shrink(false)
             .show(ui, |ui| {
-                for d in &report.diagnostics {
+                for (i, d) in report.diagnostics.iter().enumerate() {
                     let (line, col) = index.line_col(d.span.start);
                     let color = match d.severity {
                         Severity::Error => err_color(ui),
                         Severity::Warning => warn_color(ui),
                     };
                     let clause = d.clause.map(|c| format!(" · {c}")).unwrap_or_default();
-                    let row = ui.horizontal(|ui| {
+                    let row = ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(format!("{line}:{col}")).monospace().weak());
                         ui.label(RichText::new("•").strong().color(color));
                         ui.label(&d.message);
                         ui.label(RichText::new(format!("{}{clause}", d.code)).weak().small());
                     });
                     let row = row.response.interact(egui::Sense::click());
-                    let row = if let Some(note) = &d.note {
-                        row.on_hover_text(note)
-                    } else {
-                        row
+                    let row = match &d.note {
+                        Some(note) => row.on_hover_text(note),
+                        None => row,
                     };
                     if row.clicked() {
-                        jump = Some(line);
+                        action = Some(Problem::Jump(i));
                     }
+                    ui.horizontal(|ui| {
+                        ui.add_space(24.0);
+                        if d.span.end > 0
+                            && ui
+                                .small_button("Заглушить здесь")
+                                .on_hover_text("комментарий <!-- rgost-allow: … --> у этой строки")
+                                .clicked()
+                        {
+                            action = Some(Problem::MuteHere(i));
+                        }
+                        if ui
+                            .small_button("Во всём документе")
+                            .on_hover_text("код правила в [lint] allow метаданных +++")
+                            .clicked()
+                        {
+                            action = Some(Problem::MuteAll(i));
+                        }
+                    });
+                    ui.add_space(4.0);
                 }
             });
-        if let Some(line) = jump {
-            self.goto = Some(line_char_range(&self.doc.text, line));
+        if let Some(action) = action {
+            self.problem_action(ui.ctx(), action);
+        }
+    }
+
+    fn problem_action(&mut self, ctx: &egui::Context, action: Problem) {
+        let Some(report) = &self.report else { return };
+        match action {
+            Problem::Jump(i) => {
+                let mark = crate::model::marks(&self.doc.text, &report.diagnostics)
+                    .into_iter()
+                    .find(|m| m.diagnostic == i);
+                self.goto = Some(match mark {
+                    Some(m) => (
+                        byte_to_char(&self.doc.text, m.range.start),
+                        byte_to_char(&self.doc.text, m.range.end),
+                    ),
+                    // Замечание ко всему документу — к метаданным в начале.
+                    None => line_char_range(&self.doc.text, 1),
+                });
+                ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Focus);
+            }
+            Problem::MuteHere(i) => {
+                let Some(d) = report.diagnostics.get(i) else {
+                    return;
+                };
+                self.doc.text = rgost::allow::allow_here(&self.doc.text, d.span.start, d.code);
+                self.pending_since = Some(Instant::now());
+            }
+            Problem::MuteAll(i) => {
+                let Some(d) = report.diagnostics.get(i) else {
+                    return;
+                };
+                self.doc.text = rgost::allow::allow_everywhere(&self.doc.text, d.code);
+                self.pending_since = Some(Instant::now());
+            }
         }
     }
 
@@ -654,13 +763,112 @@ impl App {
                         .x;
                     let (gutter, _) =
                         ui.allocate_exact_size(egui::vec2(gutter_width, 0.0), egui::Sense::hover());
+                    // Места замечаний подчёркнуты, как у линтера в редакторе кода.
+                    let underlines = self
+                        .report
+                        .as_ref()
+                        .map(|r| crate::model::marks(&self.doc.text, &r.diagnostics))
+                        .unwrap_or_default();
+                    let text_color = ui.visuals().text_color();
+                    let (err, warn) = (err_color(ui), warn_color(ui));
+                    let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap: f32| {
+                        let job = underlined_job(
+                            buf.as_str(),
+                            &underlines,
+                            &font,
+                            text_color,
+                            (err, warn),
+                            wrap,
+                        );
+                        ui.fonts_mut(|f| f.layout_job(job))
+                    };
                     let output = egui::TextEdit::multiline(&mut self.doc.text)
                         .id(id)
                         .code_editor()
                         .desired_width(f32::INFINITY)
                         .desired_rows(lines.max(30))
                         .frame(egui::Frame::NONE)
+                        .layouter(&mut layouter)
                         .show(ui);
+                    // Подсказка у подчёркнутого места: что не так и какой пункт ГОСТ.
+                    if let (Some(report), Some(pos)) =
+                        (self.report.as_ref(), output.response.hover_pos())
+                    {
+                        let cursor = output.galley.cursor_from_pos(pos - output.galley_pos);
+                        let byte = char_to_byte(&self.doc.text, cursor.index.0);
+                        let hit: Vec<&rgost::Diagnostic> = underlines
+                            .iter()
+                            .filter(|m| m.range.contains(&byte))
+                            .filter_map(|m| report.diagnostics.get(m.diagnostic))
+                            .collect();
+                        if output.response.secondary_clicked() {
+                            self.menu_problem = underlines
+                                .iter()
+                                .find(|m| m.range.contains(&byte))
+                                .map(|m| m.diagnostic);
+                        }
+                        if !hit.is_empty() {
+                            output
+                                .response
+                                .response
+                                .clone()
+                                .on_hover_ui_at_pointer(|ui| {
+                                    ui.set_max_width(420.0);
+                                    for d in hit {
+                                        let color = match d.severity {
+                                            Severity::Error => err_color(ui),
+                                            Severity::Warning => warn_color(ui),
+                                        };
+                                        ui.label(RichText::new(&d.message).color(color));
+                                        // «п. 6.9.3» — пункт ГОСТ Р 2.105; если стандарт назван, как есть.
+                                        let clause = d
+                                            .clause
+                                            .map(|c| {
+                                                if c.contains("ГОСТ") || !c.starts_with("п.") {
+                                                    format!("{c} · ")
+                                                } else {
+                                                    format!("{c} ГОСТ Р 2.105-2019 · ")
+                                                }
+                                            })
+                                            .unwrap_or_default();
+                                        ui.label(
+                                            RichText::new(format!("{clause}{}", d.code))
+                                                .weak()
+                                                .small(),
+                                        );
+                                        if let Some(note) = &d.note {
+                                            ui.label(RichText::new(note).small());
+                                        }
+                                    }
+                                });
+                        }
+                    }
+                    // Правый щелчок по подчёркнутому месту — заглушить правило.
+                    let mut muted = None;
+                    if let Some(i) = self.menu_problem {
+                        let code = self
+                            .report
+                            .as_ref()
+                            .and_then(|r| r.diagnostics.get(i))
+                            .map(|d| d.code)
+                            .unwrap_or("");
+                        output.response.response.clone().context_menu(|ui| {
+                            ui.label(RichText::new(code).weak().small());
+                            if ui.button("Заглушить здесь").clicked() {
+                                muted = Some(Problem::MuteHere(i));
+                                ui.close();
+                            }
+                            if ui.button("Заглушить во всём документе").clicked()
+                            {
+                                muted = Some(Problem::MuteAll(i));
+                                ui.close();
+                            }
+                        });
+                    }
+                    if let Some(action) = muted {
+                        self.menu_problem = None;
+                        self.problem_action(ui.ctx(), action);
+                    }
                     let mut line = 1;
                     let mut starts_line = true;
                     for row in &output.galley.rows {
@@ -840,6 +1048,44 @@ impl App {
     }
 }
 
+/// Разметка исходника для `TextEdit`: подчёркивание мест замечаний цветом
+/// серьёзности. Места могли устареть на одну правку — берутся только те, что
+/// попадают в текст по границам символов.
+fn underlined_job(
+    text: &str,
+    marks: &[crate::model::Mark],
+    font: &egui::FontId,
+    color: Color32,
+    (err, warn): (Color32, Color32),
+    wrap: f32,
+) -> egui::text::LayoutJob {
+    let mut cuts: Vec<usize> = vec![0, text.len()];
+    for m in marks {
+        if m.range.end <= text.len()
+            && text.is_char_boundary(m.range.start)
+            && text.is_char_boundary(m.range.end)
+        {
+            cuts.extend([m.range.start, m.range.end]);
+        }
+    }
+    cuts.sort_unstable();
+    cuts.dedup();
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = wrap;
+    for pair in cuts.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let mut format = egui::TextFormat::simple(font.clone(), color);
+        let covering = marks
+            .iter()
+            .filter(|m| m.range.start <= a && b <= m.range.end);
+        if let Some(error) = covering.map(|m| m.error).reduce(|x, y| x || y) {
+            format.underline = egui::Stroke::new(1.5, if error { err } else { warn });
+        }
+        job.append(&text[a..b], 0.0, format);
+    }
+    job
+}
+
 /// Картинки, вставленные в этом кадре (Cmd/Ctrl+V с картинкой в буфере).
 fn pasted_images(ctx: &egui::Context) -> Vec<std::sync::Arc<ColorImage>> {
     ctx.input(|i| {
@@ -898,10 +1144,6 @@ impl eframe::App for App {
             .resizable(true)
             .default_size(ctx.content_rect().width() * 0.5)
             .show(ui, |ui| {
-                egui::Panel::bottom("diags-panel")
-                    .resizable(true)
-                    .default_size(140.0)
-                    .show(ui, |ui| self.diagnostics(ui));
                 egui::CentralPanel::default().show(ui, |ui| {
                     self.toolbar(ui);
                     ui.separator();
@@ -915,6 +1157,21 @@ impl eframe::App for App {
                     .inner_margin(12.0),
             )
             .show(ui, |ui| self.pages(ui));
+        if self.problems_open {
+            let builder = egui::ViewportBuilder::default()
+                .with_title("Проблемы — rgost")
+                .with_inner_size([560.0, 460.0]);
+            ctx.show_viewport_immediate(
+                egui::ViewportId::from_hash_of("rgost-problems"),
+                builder,
+                |ui, _class| {
+                    egui::CentralPanel::default().show(ui, |ui| self.problems(ui));
+                    if ui.ctx().input(|i| i.viewport().close_requested()) {
+                        self.problems_open = false;
+                    }
+                },
+            );
+        }
         self.confirm_close(&ctx);
     }
 }
