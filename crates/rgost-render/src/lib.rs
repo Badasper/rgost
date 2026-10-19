@@ -70,6 +70,10 @@ impl TypstRenderer {
         let generated = codegen::generate(doc, profile, root, year, options.anchors);
         let world = GostWorld::new(generated.markup.clone(), root.to_owned(), today);
         let warned = typst::compile::<PagedDocument>(&world);
+        // Кэш comemo (шрифты, глифы, раскладка, картинки) между вёрстками растёт,
+        // а сам не вытесняется: в редакторе это сотни правок без перезапуска.
+        // 30 — как у CLI самого Typst: брошенное 30 вёрсток назад освобождается.
+        comemo::evict(30);
         let mut diagnostics = generated.diagnostics;
         // Предупреждения Typst — признак ошибки в шаблоне или генераторе.
         for w in &warned.warnings {
