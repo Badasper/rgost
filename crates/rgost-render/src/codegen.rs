@@ -38,8 +38,15 @@ fn anchor(span: Span) -> String {
 /// Высота строки шрифта относительно кегля; для межстрочного интервала.
 const LINE_HEIGHT_EM: f64 = 1.15;
 
-/// Генерирует `main.typ`. `root` — каталог исходника (для поиска изображений).
-pub fn generate(doc: &Document<'_>, profile: &Profile, root: &Path, year: i32) -> Generated {
+/// Генерирует `main.typ`. `root` — каталог исходника (для поиска изображений),
+/// `anchors` — размечать ли блоки метками `<rgost-src>` (FR-28).
+pub fn generate(
+    doc: &Document<'_>,
+    profile: &Profile,
+    root: &Path,
+    year: i32,
+    anchors: bool,
+) -> Generated {
     let mut footnotes = HashMap::new();
     collect_footnotes(&doc.body, &mut footnotes);
     let mut g = Gen {
@@ -50,6 +57,7 @@ pub fn generate(doc: &Document<'_>, profile: &Profile, root: &Path, year: i32) -
         new_page_sections: profile.headings.section_new_page,
         started: false,
         span: Span::default(),
+        anchors,
     };
 
     let layout = &doc.meta.layout;
@@ -79,9 +87,20 @@ struct Gen<'a, 'src> {
     started: bool,
     /// Положение текущего блока — для предупреждений о строчных элементах.
     span: Span,
+    /// Ставить ли метки `<rgost-src>` перед блоками (FR-28).
+    anchors: bool,
 }
 
 impl<'a, 'src> Gen<'a, 'src> {
+    /// Метка начала блока перед выводимым содержимым; пусто, если метки не нужны.
+    fn anchor(&self, span: Span) -> String {
+        if self.anchors {
+            anchor(span)
+        } else {
+            String::new()
+        }
+    }
+
     fn blocks(&mut self, blocks: &'a [Block<'src>], depth: usize) {
         let mut iter = blocks.iter().peekable();
         while let Some(block) = iter.next() {
@@ -137,7 +156,7 @@ impl<'a, 'src> Gen<'a, 'src> {
         let _ = writeln!(
             self.out,
             "#gost-figure(number: {number}, caption: [{caption}], explanation: {explanation})[{}#{image}]",
-            anchor(f.span)
+            self.anchor(f.span)
         );
     }
 
@@ -146,8 +165,9 @@ impl<'a, 'src> Gen<'a, 'src> {
             Block::Section(s) => self.section(s, depth),
             Block::Paragraph(p) => {
                 self.span = p.span;
+                let mark = self.anchor(p.span);
                 let text = self.inlines(&p.content);
-                self.out.push_str(&anchor(p.span));
+                self.out.push_str(&mark);
                 self.out.push_str(&text);
                 self.out.push('\n');
             }
@@ -167,7 +187,7 @@ impl<'a, 'src> Gen<'a, 'src> {
                 let _ = writeln!(
                     self.out,
                     "#gost-formula(number: {number})[{}$ {} $]",
-                    anchor(f.span),
+                    self.anchor(f.span),
                     converted.typst
                 );
             }
@@ -186,7 +206,7 @@ impl<'a, 'src> Gen<'a, 'src> {
                 let _ = writeln!(
                     self.out,
                     "{}\n#code(lang: {lang}, {})",
-                    anchor(c.span),
+                    self.anchor(c.span),
                     str_lit(&c.text)
                 );
             }
@@ -199,7 +219,8 @@ impl<'a, 'src> Gen<'a, 'src> {
         self.span = s.span;
         // Метка уходит и в содержание (копия заголовка) — в `Rendered` берётся
         // последняя, то есть сам заголовок.
-        let title = format!("{}{}", anchor(s.span), self.inlines(&s.title));
+        let mark = self.anchor(s.span);
+        let title = format!("{}{}", mark, self.inlines(&s.title));
         let new_page = depth == 1 && self.started && self.new_page_sections;
         match s.kind {
             SectionKind::Appendix(status) => {
@@ -246,10 +267,10 @@ impl<'a, 'src> Gen<'a, 'src> {
         for item in &l.items {
             let marker = str_lit(item.marker.as_deref().unwrap_or("-"));
             let (first, rest) = match item.blocks.split_first() {
-                Some((Block::Paragraph(p), rest)) => (
-                    format!("{}{}", anchor(p.span), self.inlines(&p.content)),
-                    rest,
-                ),
+                Some((Block::Paragraph(p), rest)) => {
+                    let mark = self.anchor(p.span);
+                    (format!("{}{}", mark, self.inlines(&p.content)), rest)
+                }
                 _ => (String::new(), item.blocks.as_slice()),
             };
             let _ = writeln!(self.out, "#item({marker}, depth: {depth})[{first}]\n");
@@ -266,10 +287,11 @@ impl<'a, 'src> Gen<'a, 'src> {
     fn table(&mut self, t: &'a Table<'src>) {
         self.span = t.span;
         let number = str_lit(&number_text(t.number.as_ref()));
+        let mark = self.anchor(t.span);
         let caption = match &t.caption {
-            Some(c) => format!("[{}{}]", anchor(t.span), self.inlines(c)),
+            Some(c) => format!("[{}{}]", mark, self.inlines(c)),
             None => {
-                let _ = writeln!(self.out, "{}", anchor(t.span));
+                let _ = writeln!(self.out, "{mark}");
                 "none".to_owned()
             }
         };
@@ -315,7 +337,7 @@ impl<'a, 'src> Gen<'a, 'src> {
                 }
             };
             let mark = if items.is_empty() {
-                anchor(c.span)
+                self.anchor(c.span)
             } else {
                 String::new()
             };

@@ -77,7 +77,7 @@ fn missing_image_is_a_warning_not_a_failure() {
 fn demo_markup_snapshot() {
     let demo = manifest("../../tests/reference/document.md");
     let markup = with_doc(&demo, |doc| {
-        codegen::generate(doc, &Profile::default(), demo.parent().unwrap(), 2026).markup
+        codegen::generate(doc, &Profile::default(), demo.parent().unwrap(), 2026, true).markup
     });
     insta::assert_snapshot!(markup);
 }
@@ -146,7 +146,7 @@ fn figure_width_reaches_template() {
     let mut parsed = rgost_parse::parse(src);
     numbering::number(&mut parsed.document, &Profile::default());
     let dir = manifest("tests/fixtures");
-    let markup = codegen::generate(&parsed.document, &Profile::default(), &dir, 2026).markup;
+    let markup = codegen::generate(&parsed.document, &Profile::default(), &dir, 2026, true).markup;
     // Файлов нет — вместо картинки заглушка, но ширину видно по наличию файла.
     assert!(markup.contains("missing-image(\"a.png\")"), "{markup}");
     let dir = std::env::temp_dir().join(format!("rgost-fig-width-{}", std::process::id()));
@@ -154,7 +154,7 @@ fn figure_width_reaches_template() {
     for name in ["a.png", "b.png", "c.png"] {
         std::fs::write(dir.join(name), b"").unwrap();
     }
-    let markup = codegen::generate(&parsed.document, &Profile::default(), &dir, 2026).markup;
+    let markup = codegen::generate(&parsed.document, &Profile::default(), &dir, 2026, true).markup;
     let _ = std::fs::remove_dir_all(&dir);
     assert!(markup.contains("fit-image(\"a.png\", 30.0%)"), "{markup}");
     assert!(markup.contains("fit-image(\"b.png\", 60.0mm)"), "{markup}");
