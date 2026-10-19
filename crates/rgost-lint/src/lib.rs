@@ -21,6 +21,24 @@ pub struct Context<'a, 'src> {
     pub doc: &'a Document<'src>,
     /// Исходник — чтобы указывать точное место внутри абзаца.
     pub src: &'a str,
+    /// Мусорные символы исходника, найденные за один проход (правила `text::*`).
+    findings: text::Findings,
+}
+
+impl<'a, 'src> Context<'a, 'src> {
+    /// Контекст правила: один обход исходника на весь набор правил.
+    pub fn new(doc: &'a Document<'src>, src: &'a str) -> Self {
+        Self {
+            doc,
+            src,
+            findings: text::Findings::scan(src),
+        }
+    }
+
+    /// Находки правил гигиены текста.
+    pub(crate) fn findings(&self) -> &text::Findings {
+        &self.findings
+    }
 }
 
 /// Правило проверки.
@@ -40,7 +58,7 @@ pub trait Rule {
 
 /// Прогоняет все правила. Пункт стандарта проставляется автоматически.
 pub fn lint(doc: &Document<'_>, src: &str) -> Vec<Diagnostic> {
-    let cx = Context { doc, src };
+    let cx = Context::new(doc, src);
     let mut out = Vec::new();
     for rule in all_rules() {
         let start = out.len();

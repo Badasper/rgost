@@ -23,31 +23,76 @@ const CLAUSE: &str = "FR-41 (гигиена текста, не ГОСТ)";
 /// сводятся в одно замечание «и ещё N».
 const MAX_REPORTS: usize = 20;
 
-/// Подряд идущие одинаковые символы исходника, для которых `pick` вернул
-/// `true`: (место, символ, сколько раз подряд).
-fn runs(src: &str, mut pick: impl FnMut(usize, char) -> bool) -> Vec<(Span, char, usize)> {
-    let mut out: Vec<(Span, char, usize)> = Vec::new();
-    for (i, c) in src.char_indices() {
-        if !pick(i, c) {
-            continue;
-        }
-        let end = i + c.len_utf8();
-        match out.last_mut() {
-            Some((span, prev, n)) if *prev == c && span.end == i => {
-                span.end = end;
-                *n += 1;
+/// Подряд идущие одинаковые символы исходника: место, символ, сколько раз подряд.
+type Run = (Span, char, usize);
+
+/// Что нашлось в исходнике за один проход — для правил `text::*`.
+///
+/// Раньше каждое правило обходило исходник заново (`runs` на правило, всего
+/// семь проходов): на документе в 60 страниц это было почти всё время `check`.
+pub(crate) struct Findings {
+    control: Vec<Run>,
+    invisible: Vec<Run>,
+    bidi: Vec<Run>,
+    broken: Vec<Run>,
+    line_separator: Vec<Run>,
+    lone_combining: Vec<Run>,
+}
+
+impl Findings {
+    /// Один проход по исходнику: раскладывает «мусорные» символы по видам.
+    pub(crate) fn scan(src: &str) -> Self {
+        let mut f = Self {
+            control: Vec::new(),
+            invisible: Vec::new(),
+            bidi: Vec::new(),
+            broken: Vec::new(),
+            line_separator: Vec::new(),
+            lone_combining: Vec::new(),
+        };
+        let mut prev: Option<char> = None;
+        for (start, c) in src.char_indices() {
+            let end = start + c.len_utf8();
+            match chars::kind(c) {
+                Some(Kind::Control) => push_run(&mut f.control, start, end, c),
+                // BOM в начале файла законен: его оставляют редакторы Windows.
+                Some(Kind::Invisible) if !(start == 0 && c == '\u{feff}') => {
+                    push_run(&mut f.invisible, start, end, c);
+                }
+                Some(Kind::Bidi) => push_run(&mut f.bidi, start, end, c),
+                Some(Kind::Broken) => push_run(&mut f.broken, start, end, c),
+                Some(Kind::LineSeparator) => push_run(&mut f.line_separator, start, end, c),
+                Some(Kind::Invisible) | None => {}
             }
-            _ => out.push((Span::new(i, end), c, 1)),
+            if is_combining(c) {
+                let attached = prev.is_some_and(|p| is_letter_or_digit(p) || is_combining(p));
+                if !attached {
+                    push_run(&mut f.lone_combining, start, end, c);
+                }
+            }
+            prev = Some(c);
         }
+        f
     }
-    out
+}
+
+/// Дописывает место в набор, приклеивая его к предыдущему, если символ тот же
+/// и стоит вплотную.
+fn push_run(out: &mut Vec<Run>, start: usize, end: usize, c: char) {
+    match out.last_mut() {
+        Some((span, prev, n)) if *prev == c && span.end == start => {
+            span.end = end;
+            *n += 1;
+        }
+        _ => out.push((Span::new(start, end), c, 1)),
+    }
 }
 
 /// Дописывает замечания по местам, не больше [`MAX_REPORTS`] штук.
 fn push_capped<T>(
     out: &mut Vec<Diagnostic>,
     code: &'static str,
-    found: Vec<T>,
+    found: &[T],
     span: impl Fn(&T) -> Span,
     make: impl Fn(&T) -> Diagnostic,
 ) {
@@ -72,19 +117,18 @@ fn what(c: char, n: usize) -> String {
     }
 }
 
-/// Правило «символы такого-то вида в исходнике».
-fn report_kind(
-    cx: &Context<'_, '_>,
+/// Правило «символы такого-то вида в исходнике» по готовому набору мест.
+fn report_runs(
     out: &mut Vec<Diagnostic>,
     code: &'static str,
-    pick: impl FnMut(usize, char) -> bool,
+    found: &[Run],
     message: &str,
     note: impl Fn(char) -> &'static str,
 ) {
     push_capped(
         out,
         code,
-        runs(cx.src, pick),
+        found,
         |(span, ..)| *span,
         |&(span, c, n)| {
             Diagnostic::warning(code, format!("{message}: {}", what(c, n)), span).with_note(note(c))
@@ -106,11 +150,10 @@ impl Rule for ControlChar {
         "в исходнике нет управляющих символов (NUL, ESC, DEL, C1, вертикальной табуляции, перевода страницы)"
     }
     fn check(&self, cx: &Context<'_, '_>, out: &mut Vec<Diagnostic>) {
-        report_kind(
-            cx,
+        report_runs(
             out,
             self.code(),
-            |_, c| chars::kind(c) == Some(Kind::Control),
+            &cx.findings().control,
             "управляющий символ",
             |c| match c {
                 '\x0b' | '\x0c' => {
@@ -138,12 +181,10 @@ impl Rule for InvisibleChar {
         "в исходнике нет невидимых символов: нулевой ширины, мягкого переноса, BOM не в начале файла"
     }
     fn check(&self, cx: &Context<'_, '_>, out: &mut Vec<Diagnostic>) {
-        report_kind(
-            cx,
+        report_runs(
             out,
             self.code(),
-            // BOM в начале файла законен: его оставляют редакторы Windows
-            |i, c| chars::kind(c) == Some(Kind::Invisible) && !(i == 0 && c == '\u{feff}'),
+            &cx.findings().invisible,
             "невидимый символ",
             |c| match c {
                 '\u{ad}' => {
@@ -175,11 +216,10 @@ impl Rule for Bidi {
         "в исходнике нет переключателей направления письма (U+202A–U+202E, U+2066–U+2069, U+200E, U+200F)"
     }
     fn check(&self, cx: &Context<'_, '_>, out: &mut Vec<Diagnostic>) {
-        report_kind(
-            cx,
+        report_runs(
             out,
             self.code(),
-            |_, c| chars::kind(c) == Some(Kind::Bidi),
+            &cx.findings().bidi,
             "переключатель направления письма",
             |_| {
                 "он переставляет текст на экране, и видимое расходится с напечатанным; \
@@ -206,7 +246,7 @@ impl Rule for BrokenChar {
         push_capped(
             out,
             self.code(),
-            runs(cx.src, |_, c| chars::kind(c) == Some(Kind::Broken)),
+            &cx.findings().broken,
             |(span, ..)| *span,
             |&(span, c, n)| {
                 let what = what(c, n);
@@ -246,16 +286,10 @@ impl Rule for LoneCombining {
         "комбинирующие знаки (ударение и т. п.) стоят сразу после буквы"
     }
     fn check(&self, cx: &Context<'_, '_>, out: &mut Vec<Diagnostic>) {
-        let mut prev: Option<char> = None;
-        let lone = runs(cx.src, |_, c| {
-            let attached = prev.is_some_and(|p| p.is_alphanumeric() || is_combining(p));
-            prev = Some(c);
-            is_combining(c) && !attached
-        });
         push_capped(
             out,
             self.code(),
-            lone,
+            &cx.findings().lone_combining,
             |(span, ..)| *span,
             |&(span, c, _)| {
                 Diagnostic::warning(
@@ -269,6 +303,29 @@ impl Rule for LoneCombining {
                 .with_note("удалите его или поставьте сразу после буквы")
             },
         );
+    }
+}
+
+/// Буква алфавита, смесь которых ищет [`mixed_script`]: латиница (ASCII и
+/// расширенная) и кириллица.
+///
+/// `char::is_alphabetic` для не-ASCII уходит в `lookup_slow` — на русском тексте
+/// это треть времени `check`. Другие алфавиты в смесь не входят, поэтому для
+/// остальных символов таблицы Юникода не нужны.
+fn is_word_letter(c: char) -> bool {
+    c.is_ascii_alphabetic() || matches!(c, '\u{400}'..='\u{4ff}' | '\u{c0}'..='\u{24f}')
+}
+
+/// Буква или цифра прямо перед комбинирующим знаком: ударение «сядет» на неё.
+/// Для латиницы и кириллицы — без таблиц Юникода, для прочих алфавитов — как есть.
+fn is_letter_or_digit(c: char) -> bool {
+    match c {
+        c if c.is_ascii() => c.is_ascii_alphanumeric(),
+        // кириллица: буквы U+0400–U+0482 и U+048A–U+052F
+        '\u{400}'..='\u{482}' | '\u{48a}'..='\u{52f}' => true,
+        // расширенная латиница, кроме знаков × (U+00D7) и ÷ (U+00F7)
+        '\u{c0}'..='\u{d6}' | '\u{d8}'..='\u{f6}' | '\u{f8}'..='\u{24f}' => true,
+        c => c.is_alphanumeric(),
     }
 }
 
@@ -348,11 +405,10 @@ impl Rule for LineEnding {
                 ),
             );
         }
-        report_kind(
-            cx,
+        report_runs(
             out,
             code,
-            |_, c| chars::kind(c) == Some(Kind::LineSeparator),
+            &cx.findings().line_separator,
             "Markdown не считает переводом строки",
             |_| "замените его обычным переводом строки (новый абзац — пустая строка)",
         );
@@ -377,7 +433,7 @@ impl Rule for MixedScript {
         walk::inline_seqs(&cx.doc.body, &mut |seq, _, span| {
             let mut cursor = span.start;
             for text in texts(seq) {
-                for word in text.split(|c: char| !c.is_alphabetic()) {
+                for word in text.split(|c: char| !is_word_letter(c)) {
                     if let Some(message) = mixed_script(word) {
                         found.push((locate(cx.src, span, word, &mut cursor), message));
                     }
@@ -387,7 +443,7 @@ impl Rule for MixedScript {
         push_capped(
             out,
             self.code(),
-            found,
+            &found,
             |(span, _)| *span,
             |(span, message)| {
                 Diagnostic::warning(self.code(), message.clone(), *span).with_note(
@@ -447,7 +503,7 @@ impl Rule for IndentedCode {
         push_capped(
             out,
             self.code(),
-            found,
+            &found,
             |span| *span,
             |&span| {
                 Diagnostic::warning(
