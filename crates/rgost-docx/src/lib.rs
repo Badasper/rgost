@@ -11,6 +11,7 @@ mod import;
 mod styles;
 mod xml;
 
+use std::borrow::Cow;
 use std::io::{Cursor, Write};
 use std::path::Path;
 
@@ -95,61 +96,84 @@ pub fn export(doc: &Document<'_>, profile: &Profile, root: &Path) -> Result<Expo
         "<w:sectPr>{refs}{footnote_pr}{pg}{title_pg}</w:sectPr></w:body></w:document>"
     ));
 
-    let mut parts: Vec<(String, Vec<u8>)> = vec![
+    let mut parts: Vec<(String, Cow<'_, [u8]>)> = vec![
         (
             "[Content_Types].xml".into(),
-            content_types(frame, &body.media).into_bytes(),
+            Cow::Owned(content_types(frame, &body.media).into_bytes()),
         ),
-        ("_rels/.rels".into(), ROOT_RELS.as_bytes().to_vec()),
-        ("docProps/core.xml".into(), core(doc).into_bytes()),
-        ("word/document.xml".into(), document.into_bytes()),
+        (
+            "_rels/.rels".into(),
+            Cow::Owned(ROOT_RELS.as_bytes().to_vec()),
+        ),
+        (
+            "docProps/core.xml".into(),
+            Cow::Owned(core(doc).into_bytes()),
+        ),
+        (
+            "word/document.xml".into(),
+            Cow::Owned(document.into_bytes()),
+        ),
         (
             "word/_rels/document.xml.rels".into(),
-            document_rels(frame, &body.media).into_bytes(),
+            Cow::Owned(document_rels(frame, &body.media).into_bytes()),
         ),
         (
             "word/styles.xml".into(),
-            styles::styles(profile).into_bytes(),
+            Cow::Owned(styles::styles(profile).into_bytes()),
         ),
         (
             "word/fontTable.xml".into(),
-            styles::font_table().into_bytes(),
+            Cow::Owned(styles::font_table().into_bytes()),
         ),
-        ("word/settings.xml".into(), SETTINGS.as_bytes().to_vec()),
+        (
+            "word/settings.xml".into(),
+            Cow::Owned(SETTINGS.as_bytes().to_vec()),
+        ),
         (
             "word/footnotes.xml".into(),
-            footnotes(&body.footnotes).into_bytes(),
+            Cow::Owned(footnotes(&body.footnotes).into_bytes()),
         ),
     ];
     if frame {
         parts.push((
             "word/header1.xml".into(),
-            frame::header_with_frame().into_bytes(),
+            Cow::Owned(frame::header_with_frame().into_bytes()),
         ));
         parts.push((
             "word/footer1.xml".into(),
-            frame::footer_form(&doc.meta, true).into_bytes(),
+            Cow::Owned(frame::footer_form(&doc.meta, true).into_bytes()),
         ));
         parts.push((
             "word/footer2.xml".into(),
-            frame::footer_form(&doc.meta, false).into_bytes(),
+            Cow::Owned(frame::footer_form(&doc.meta, false).into_bytes()),
         ));
     } else {
         parts.push((
             "word/footer3.xml".into(),
-            frame::footer_page_number().into_bytes(),
+            Cow::Owned(frame::footer_page_number().into_bytes()),
         ));
     }
     for m in &body.media {
-        parts.push((format!("word/media/{}", m.name), m.bytes.clone()));
+        parts.push((format!("word/media/{}", m.name), Cow::Borrowed(&m.bytes)));
     }
 
     // Фиксированная дата у файлов архива — одинаковый вход даёт одинаковый .docx.
-    let options = SimpleFileOptions::default()
+    let xml_options = SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated)
+        .last_modified_time(zip::DateTime::default());
+    // Картинки уже сжаты (PNG, JPEG, GIF — свои или растр из SVG): deflate по ним
+    // тратит время почти без выигрыша, а документ с десятком рисунков — сотни
+    // миллисекунд. Word и LibreOffice принимают такие части без сжатия.
+    let media_options = SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Stored)
         .last_modified_time(zip::DateTime::default());
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for (name, bytes) in parts {
+        let options = if name.starts_with("word/media/") {
+            media_options
+        } else {
+            xml_options
+        };
         zip.start_file(name, options)?;
         zip.write_all(&bytes).map_err(zip::result::ZipError::Io)?;
     }
