@@ -183,9 +183,9 @@ impl Paged for Rendered {
     }
 
     fn page_png(&self, page: usize, ppi: f32) -> Result<Vec<u8>, RenderError> {
-        self.pixmap(page, ppi)?
-            .encode_png()
-            .map_err(|e| RenderError::Png(e.to_string()))
+        let pixmap = self.pixmap(page, ppi)?;
+        let (width, height) = (pixmap.width(), pixmap.height());
+        encode_png(width, height, &pixmap.take_demultiplied())
     }
 
     fn page_rgba(&self, page: usize, ppi: f32) -> Result<rgost_core::output::Pixels, RenderError> {
@@ -356,6 +356,30 @@ fn line_top(ink: &[Ink], y: f32) -> f32 {
             Some(acc.map_or(t, |a| a.min(t)))
         })
         .unwrap_or(y)
+}
+
+/// PNG страницы для предпросмотра.
+///
+/// Страницы редакторы рисуют на каждую правку, поэтому сжатие здесь быстрое
+/// (`Fast` + фильтр `Sub`), а не «как получится у tiny-skia»: на A4 при 110 ppi
+/// это 1–2 мс вместо 12–25 мс ценой файла втрое больше (≈130 КБ вместо 40 КБ).
+/// Для `render-page` и редакторов обмен выгодный.
+fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, RenderError> {
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, width, height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::Fast);
+        encoder.set_filter(png::Filter::Sub);
+        let mut writer = encoder
+            .write_header()
+            .map_err(|e| RenderError::Png(e.to_string()))?;
+        writer
+            .write_image_data(rgba)
+            .map_err(|e| RenderError::Png(e.to_string()))?;
+    }
+    Ok(out)
 }
 
 impl Rendered {

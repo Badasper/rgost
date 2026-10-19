@@ -13,12 +13,14 @@ thiserror.workspace = true
 typst.workspace = true
 typst-assets.workspace = true
 typst-layout = "0.15.1"
+png = "0.18"
 tiny-skia = "0.12"
 typst-pdf.workspace = true
 typst-render.workspace = true
 
 [dev-dependencies]
 insta.workspace = true
+png = "0.18"
 rgost-parse.workspace = true
 
 [lints]

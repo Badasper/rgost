@@ -59,7 +59,25 @@ impl OutlineBuilder for Sink {
 
 /// Рисует страницу в PNG; `ppi` — пикселей на дюйм.
 pub fn render(page: &Page, ppi: f32) -> Result<Vec<u8>, String> {
-    draw(page, ppi)?.encode_png().map_err(|e| e.to_string())
+    let pixmap = draw(page, ppi)?;
+    let (width, height) = (pixmap.width(), pixmap.height());
+    encode_png(width, height, &pixmap.take_demultiplied())
+}
+
+/// PNG страницы: то же быстрое сжатие, что и у Typst-движка (см.
+/// `rgost_render::encode_png`): страницы рисуются на каждую правку в редакторе.
+fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, width, height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::Fast);
+        encoder.set_filter(png::Filter::Sub);
+        let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+        writer.write_image_data(rgba).map_err(|e| e.to_string())?;
+    }
+    Ok(out)
 }
 
 /// Рисует страницу в пиксели.
