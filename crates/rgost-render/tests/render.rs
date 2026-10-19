@@ -42,6 +42,35 @@ fn demo_renders_to_pdf_and_png() {
     assert!(rendered.page_png(7, 50.0).is_err());
 }
 
+/// PNG страницы совпадает с пикселями страницы: быстрое сжатие не портит
+/// картинку (альфа демножается, непрозрачные пиксели — те же).
+#[test]
+fn fast_png_matches_page_pixels() {
+    let demo = manifest("../../tests/reference/document.md");
+    let rendered = with_doc(&demo, |doc| {
+        TypstRenderer
+            .render(doc, &Profile::default(), demo.parent().unwrap())
+            .unwrap()
+    });
+    let pixels = rendered.page_rgba(2, 60.0).unwrap();
+    let png = rendered.page_png(2, 60.0).unwrap();
+    let decoder = png::Decoder::new(std::io::Cursor::new(&png));
+    let mut reader = decoder.read_info().unwrap();
+    let mut buf = vec![0; reader.output_buffer_size().expect("буфер известен")];
+    let info = reader.next_frame(&mut buf).unwrap();
+    assert_eq!((info.width, info.height), (pixels.width, pixels.height));
+    assert_eq!(info.color_type, png::ColorType::Rgba);
+    // Непрозрачные пиксели (текст, линии рамки) должны совпасть.
+    let mut checked = 0;
+    for (i, px) in buf[..info.buffer_size()].chunks_exact(4).enumerate() {
+        if px[3] == 255 {
+            assert_eq!(px, &pixels.rgba[i * 4..i * 4 + 4], "пиксель {i} отличается");
+            checked += 1;
+        }
+    }
+    assert!(checked > 1000, "непрозрачных пикселей всего {checked}");
+}
+
 #[test]
 fn hard_formulas_and_frameless_mode_compile() {
     let path = manifest("tests/fixtures/frameless-formulas.md");
