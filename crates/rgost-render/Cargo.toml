@@ -23,6 +23,7 @@ typst-render.workspace = true
 insta.workspace = true
 comemo = "0.5"
 png = "0.18"
+rgost-lint.workspace = true
 rgost-parse.workspace = true
 
 [lints]
