@@ -4480,6 +4480,7 @@ dependencies = [
  "png",
  "rgost-core",
  "rgost-fonts",
+ "rgost-lint",
  "rgost-parse",
  "thiserror 2.0.21",
  "tiny-skia",
