@@ -350,7 +350,7 @@ impl<'a, 'src> Gen<'a, 'src> {
         let mut out = String::new();
         for item in items {
             match item {
-                Inline::Text(t) => out.push_str(&escape(&bind_units(t))),
+                Inline::Text(t) => escape_into(&mut out, &bind_units(t)),
                 Inline::Emph(c) => {
                     let _ = write!(out, "#emph[{}];", self.inlines(c));
                 }
@@ -381,7 +381,7 @@ impl<'a, 'src> Gen<'a, 'src> {
                     let _ = write!(out, "#link({})[{}];", str_lit(url), self.inlines(content));
                 }
                 Inline::Ref(r) => match &r.target {
-                    Some(target) => out.push_str(&escape(&target.text)),
+                    Some(target) => escape_into(&mut out, &target.text),
                     None => {
                         let _ = write!(out, "#unresolved({});", str_lit(r.label.as_str()));
                     }
@@ -443,6 +443,14 @@ fn number_text(n: Option<&impl ToString>) -> String {
 /// Экранирует текст для разметки Typst.
 pub fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
+    escape_into(&mut out, text);
+    out
+}
+
+/// То же, но дописывает в готовый буфер: разметка собирается в один `String`,
+/// и промежуточная строка на каждый текстовый фрагмент не нужна.
+pub fn escape_into(out: &mut String, text: &str) {
+    let start = out.len();
     for c in text.chars() {
         match c {
             '\\' | '#' | '$' | '*' | '_' | '`' | '<' | '>' | '@' | '[' | ']' | '=' | '-' | '+'
@@ -455,12 +463,11 @@ pub fn escape(text: &str) -> String {
         }
     }
     // «1. текст» в начале строки Typst принял бы за нумерованный список.
-    if let Some(dot) = out.find(". ") {
-        if dot > 0 && out[..dot].chars().all(|c| c.is_ascii_digit()) {
-            out.insert(dot, '\\');
+    if let Some(dot) = out[start..].find(". ") {
+        if dot > 0 && out[start..start + dot].chars().all(|c| c.is_ascii_digit()) {
+            out.insert(start + dot, '\\');
         }
     }
-    out
 }
 
 /// Строковый литерал Typst.
