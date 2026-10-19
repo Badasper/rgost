@@ -1,5 +1,7 @@
 //! Типографика текста перед выводом (общая для вёрстки и экспорта в Word).
 
+use std::borrow::Cow;
+
 /// Обозначения единиц, которые не отрывают от числа (п. 6.16.6).
 const UNITS: &[&str] = &[
     "мм",
@@ -71,10 +73,11 @@ const UNITS: &[&str] = &[
 /// Неразрывный пробел между числом и единицей величины («5 мм», «15 %»),
 /// а также после «№» и «§»: их нельзя переносить на разные строки или
 /// страницы (п. 6.16.6).
-pub fn bind_units(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
+pub fn bind_units(text: &str) -> Cow<'_, str> {
+    let mut out: Option<String> = None;
     let mut prev: Option<char> = None;
     let mut rest = text;
+    let mut pos = 0;
     while let Some(c) = rest.chars().next() {
         let after = &rest[c.len_utf8()..];
         let binds = c == ' '
@@ -83,11 +86,23 @@ pub fn bind_units(text: &str) -> String {
                 Some(p) if p.is_ascii_digit() => starts_with_unit(after),
                 _ => false,
             };
-        out.push(if binds { '\u{a0}' } else { c });
+        if binds && out.is_none() {
+            // Первая связка — заводим копию и переносим в неё всё до этого места.
+            let mut buf = String::with_capacity(text.len() + 8);
+            buf.push_str(&text[..pos]);
+            out = Some(buf);
+        }
+        if let Some(buf) = out.as_mut() {
+            buf.push(if binds { ' ' } else { c });
+        }
         prev = Some(c);
+        pos += c.len_utf8();
         rest = after;
     }
-    out
+    match out {
+        Some(buf) => Cow::Owned(buf),
+        None => Cow::Borrowed(text),
+    }
 }
 
 /// Текст начинается с обозначения единицы, за которым не идёт буква: «мм»,
@@ -111,6 +126,17 @@ mod tests {
         );
         assert_eq!(bind_units("от 0,5 до 2,0 мм."), "от 0,5 до 2,0\u{a0}мм.");
         assert_eq!(bind_units("№ 42 и § 3"), "№\u{a0}42 и §\u{a0}3");
+    }
+
+    #[test]
+    fn copies_only_when_there_is_something_to_bind() {
+        // Обычный текст не копируется: генератор разметки зовёт это на каждый
+        // текстовый фрагмент.
+        assert!(matches!(
+            bind_units("обычный текст без чисел"),
+            Cow::Borrowed(_)
+        ));
+        assert!(matches!(bind_units("длиной 5 мм"), Cow::Owned(_)));
     }
 
     #[test]
