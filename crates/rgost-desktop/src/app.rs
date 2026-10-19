@@ -58,6 +58,12 @@ pub struct App {
     pending_since: Option<Instant>,
     report: Option<CheckReport>,
     pages: Vec<Option<TextureHandle>>,
+    /// Для какой ревизии нарисована страница (по индексу): 0 — ещё нет.
+    page_shown: Vec<Option<u64>>,
+    /// Для какой ревизии страницу уже попросили — чтобы не просить каждый кадр.
+    page_requested: Vec<Option<u64>>,
+    /// Страницы, видимые в прошлом кадре: снимок окна ждёт именно их.
+    visible: Vec<usize>,
     status: String,
     failed: Option<String>,
     /// Версия файла с диска, пришедшая при несохранённых правках.
@@ -104,6 +110,9 @@ impl App {
             pending_since: None,
             report: None,
             pages: Vec::new(),
+            page_shown: Vec::new(),
+            page_requested: Vec::new(),
+            visible: Vec::new(),
             status: "откройте документ: Файл → Открыть…".to_owned(),
             failed: None,
             conflict: None,
@@ -154,6 +163,9 @@ impl App {
             Ok(doc) => {
                 self.doc = doc;
                 self.pages.clear();
+                self.page_shown.clear();
+                self.page_requested.clear();
+                self.visible.clear();
                 self.report = None;
                 self.conflict = None;
                 self.watch(path);
@@ -229,6 +241,8 @@ impl App {
                     elapsed_ms,
                 } if revision == self.revision => {
                     self.pages.resize_with(pages, || None);
+                    self.page_shown.resize_with(pages, || None);
+                    self.page_requested.resize_with(pages, || None);
                     self.anchors = anchors;
                     // После пересборки блок мог сдвинуться — подсветка следует
                     // за ним, но страницы не прыгают, пока курсор в том же блоке.
@@ -271,6 +285,7 @@ impl App {
                             ));
                         }
                     }
+                    self.page_shown[page - 1] = Some(revision);
                 }
                 Event::Failed { revision, message } if revision == self.revision => {
                     self.failed = Some(message);
@@ -351,7 +366,11 @@ impl App {
         let Some((path, started, requested)) = &mut self.screenshot else {
             return;
         };
-        let ready = !self.pages.is_empty() && self.pages.iter().all(Option::is_some);
+        let ready = !self.visible.is_empty()
+            && self
+                .visible
+                .iter()
+                .all(|&page| self.page_shown.get(page - 1) == Some(&Some(self.revision)));
         if *requested || !(ready || started.elapsed() > Duration::from_secs(20)) {
             ctx.request_repaint_after(Duration::from_millis(200));
             return;
@@ -908,6 +927,9 @@ impl App {
         let focus = self.focus;
         let mut scroll = std::mem::take(&mut self.scroll_to_focus);
         let mut clicked = None;
+        // Какие страницы видны в этом кадре: только их и просим у потока вёрстки,
+        // и только их текстуры держим в памяти.
+        let mut visible: Vec<usize> = Vec::new();
         egui::ScrollArea::vertical()
             .id_salt("pages")
             .auto_shrink(false)
@@ -916,6 +938,11 @@ impl App {
                     let width = ui.available_width() * self.zoom;
                     for (i, page) in self.pages.iter().enumerate() {
                         let size = egui::vec2(width, width * 297.0 / 210.0);
+                        // Страницу не видно — не просим её у потока вёрстки:
+                        // растры всех страниц на каждую правку слишком дороги.
+                        if ui.is_rect_visible(egui::Rect::from_min_size(ui.cursor().min, size)) {
+                            visible.push(i + 1);
+                        }
                         // Ширина листа в пунктах — по картинке; пока её нет — A4.
                         let page_pt = page
                             .as_ref()
@@ -972,6 +999,41 @@ impl App {
         self.scroll_to_focus |= scroll;
         if let Some((page, y)) = clicked {
             self.select_on_page(page, y);
+        }
+        self.visible = visible;
+        self.request_visible_pages();
+    }
+
+    /// Просит у потока вёрстки видимые страницы, которых ещё нет, и выгружает
+    /// текстуры далёких: документ на 60 страниц — это ~280 МБ пикселей.
+    fn request_visible_pages(&mut self) {
+        let revision = self.revision;
+        let (first, last) = match (self.visible.first(), self.visible.last()) {
+            (Some(&a), Some(&b)) => (a, b),
+            _ => return,
+        };
+        for &page in &self.visible {
+            let i = page - 1;
+            if i < self.page_shown.len() && self.page_shown[i] == Some(revision) {
+                continue;
+            }
+            if i < self.page_requested.len() && self.page_requested[i] == Some(revision) {
+                continue;
+            }
+            if i < self.page_requested.len() {
+                self.page_requested[i] = Some(revision);
+            }
+            self.worker.request_page(revision, page);
+        }
+        // Текстуры далёких страниц выгружаем: держим только видимые и соседние.
+        for i in 0..self.pages.len() {
+            let page = i + 1;
+            let near = page + 1 >= first && page <= last + 1;
+            if !near && self.page_shown.get(i).copied().flatten().is_some() {
+                self.pages[i] = None;
+                self.page_shown[i] = None;
+                self.page_requested[i] = None;
+            }
         }
     }
 
