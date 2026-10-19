@@ -4431,6 +4431,7 @@ version = "0.1.0"
 dependencies = [
  "hypher",
  "pdf-writer",
+ "png",
  "rgost-core",
  "rgost-fonts",
  "rgost-parse",
@@ -4475,6 +4476,7 @@ name = "rgost-render"
 version = "0.1.0"
 dependencies = [
  "insta",
+ "png",
  "rgost-core",
  "rgost-fonts",
  "rgost-parse",
