@@ -114,6 +114,26 @@ pub trait Paged: Send + Sync {
     }
 }
 
+/// Что нужно от вёрстки помимо страниц.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RenderOptions {
+    /// Размечать блоки исходника метками `<rgost-src>` (FR-28).
+    ///
+    /// Метки нужны только редакторам: каждая заставляет интроспектор Typst
+    /// следить за положением блока и заметно удорожает вёрстку. Поэтому для
+    /// `build`, `render-page` и прочих выводов без связи «страница ↔ исходник»
+    /// их не ставят.
+    pub anchors: bool,
+}
+
+impl RenderOptions {
+    /// Всё, что умеет движок: метки блоков, которые нужны редакторам.
+    pub const FULL: Self = Self { anchors: true };
+
+    /// Ничего дополнительного — самая быстрая вёрстка.
+    pub const MINIMAL: Self = Self { anchors: false };
+}
+
 /// Движок вёрстки.
 pub trait Renderer {
     /// Вёрстка документа; `root` — каталог исходника (для изображений).
@@ -123,6 +143,18 @@ pub trait Renderer {
         profile: &Profile,
         root: &Path,
     ) -> Result<Box<dyn Paged>, RenderError>;
+
+    /// Вёрстка с выбором дополнительных результатов (сейчас — метки блоков).
+    /// Движок, которому это безразлично, вёрстает как обычно.
+    fn render_with(
+        &self,
+        doc: &Document<'_>,
+        profile: &Profile,
+        root: &Path,
+        _options: RenderOptions,
+    ) -> Result<Box<dyn Paged>, RenderError> {
+        self.render(doc, profile, root)
+    }
 }
 
 /// Проверяет номер страницы и переводит его в индекс (с 0).

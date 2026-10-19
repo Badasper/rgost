@@ -13,7 +13,7 @@ use rgost_core::Profile;
 use rgost_core::diag::Diagnostic;
 use rgost_core::ir::Document;
 use rgost_core::metadata::PdfA;
-pub use rgost_core::output::{Anchor, Paged, RenderError, Renderer};
+pub use rgost_core::output::{Anchor, Paged, RenderError, RenderOptions, Renderer};
 use typst::WorldExt;
 use typst::diag::SourceDiagnostic;
 use typst::foundations::{Datetime, Smart};
@@ -37,12 +37,25 @@ fn engine_error(message: impl Into<String>) -> RenderError {
 pub struct TypstRenderer;
 
 impl TypstRenderer {
-    /// Вёрстка с конкретным типом результата (для тестов и отладки).
+    /// Вёрстка с конкретным типом результата (для тестов и отладки) — со всеми
+    /// метками блоков, как для редактора.
     pub fn render_typst(
         &self,
         doc: &Document<'_>,
         profile: &Profile,
         root: &Path,
+    ) -> Result<Rendered, RenderError> {
+        self.render_typst_with(doc, profile, root, RenderOptions::FULL)
+    }
+
+    /// То же, но с выбором дополнительных результатов: без меток блоков вёрстка
+    /// дешевле (см. [`RenderOptions`]).
+    pub fn render_typst_with(
+        &self,
+        doc: &Document<'_>,
+        profile: &Profile,
+        root: &Path,
+        options: RenderOptions,
     ) -> Result<Rendered, RenderError> {
         let today = world::today();
         // Идентификатор PDF — из обозначения документа: одинаковый вход даёт
@@ -54,7 +67,7 @@ impl TypstRenderer {
             .or_else(|| d.title.clone())
             .unwrap_or_else(|| "rgost".to_owned());
         let year = today.year().unwrap_or(1970);
-        let generated = codegen::generate(doc, profile, root, year);
+        let generated = codegen::generate(doc, profile, root, year, options.anchors);
         let world = GostWorld::new(generated.markup.clone(), root.to_owned(), today);
         let warned = typst::compile::<PagedDocument>(&world);
         let mut diagnostics = generated.diagnostics;
@@ -68,7 +81,11 @@ impl TypstRenderer {
         }
         match warned.output {
             Ok(document) => Ok(Rendered {
-                anchors: anchors(&document, &TextArea::new(doc, profile)),
+                anchors: if options.anchors {
+                    anchors(&document, &TextArea::new(doc, profile))
+                } else {
+                    Vec::new()
+                },
                 document,
                 markup: generated.markup,
                 diagnostics,
@@ -94,6 +111,18 @@ impl Renderer for TypstRenderer {
         root: &Path,
     ) -> Result<Box<dyn Paged>, RenderError> {
         Ok(Box::new(self.render_typst(doc, profile, root)?))
+    }
+
+    fn render_with(
+        &self,
+        doc: &Document<'_>,
+        profile: &Profile,
+        root: &Path,
+        options: RenderOptions,
+    ) -> Result<Box<dyn Paged>, RenderError> {
+        Ok(Box::new(
+            self.render_typst_with(doc, profile, root, options)?,
+        ))
     }
 }
 

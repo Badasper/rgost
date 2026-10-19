@@ -23,7 +23,7 @@ pub use rgost_core::{Mm, Profile, ProfileError, Pt};
 
 use rgost_core::ir::Document;
 use rgost_core::output::Renderer;
-pub use rgost_core::output::{Anchor, Paged, Pixels, anchor_at, anchor_at_point};
+pub use rgost_core::output::{Anchor, Paged, Pixels, RenderOptions, anchor_at, anchor_at_point};
 use rgost_layout::NativeRenderer;
 use rgost_render::TypstRenderer;
 
@@ -56,10 +56,15 @@ impl Engine {
 }
 
 /// Верстает документ выбранным движком.
-fn render(engine: Engine, doc: &Document<'_>, input: &Path) -> Result<Box<dyn Paged>> {
+fn render(
+    engine: Engine,
+    doc: &Document<'_>,
+    input: &Path,
+    options: RenderOptions,
+) -> Result<Box<dyn Paged>> {
     Ok(engine
         .renderer()
-        .render(doc, &Profile::default(), base_dir(input))?)
+        .render_with(doc, &Profile::default(), base_dir(input), options)?)
 }
 
 /// Ошибка операции rgost.
@@ -255,7 +260,7 @@ pub fn build(input: &Path, output: Option<&Path>, options: BuildOptions) -> Resu
                 report: format_diagnostics(input, src, &diags),
             });
         }
-        let rendered = render(engine, &doc, input)?;
+        let rendered = render(engine, &doc, input, RenderOptions::MINIMAL)?;
         let pdf_a = pdf_a.or(doc.meta.output.pdf_a);
         diags.extend(rendered.diagnostics().iter().cloned());
         let pdf = rendered.pdf(pdf_a)?;
@@ -388,7 +393,7 @@ pub fn typst_markup(input: &Path) -> Result<String> {
     with_document(input, |_, doc, _| {
         let year = rgost_render::world::today().year().unwrap_or(1970);
         let generated =
-            rgost_render::codegen::generate(&doc, &Profile::default(), base_dir(input), year);
+            rgost_render::codegen::generate(&doc, &Profile::default(), base_dir(input), year, true);
         Ok(generated.markup)
     })
 }
@@ -433,7 +438,7 @@ pub fn render_page(
     engine: Engine,
 ) -> Result<(Vec<u8>, usize)> {
     with_document(input, |_, doc, _| {
-        let rendered = render(engine, &doc, input)?;
+        let rendered = render(engine, &doc, input, RenderOptions::MINIMAL)?;
         Ok((rendered.page_png(page, ppi)?, rendered.page_count()))
     })
 }
@@ -555,7 +560,7 @@ pub struct Preview {
 /// Ошибки в документе сборку не останавливают: редактор показывает их рядом.
 pub fn preview(input: &Path, src: &str, engine: Engine) -> Result<Preview> {
     with_source(src, |src, doc, mut diagnostics| {
-        let paged = render(engine, &doc, input)?;
+        let paged = render(engine, &doc, input, RenderOptions::FULL)?;
         diagnostics.extend(paged.diagnostics().iter().cloned());
         diagnostics.sort_by_key(|d| (d.span.start, d.code));
         Ok(Preview {
