@@ -68,6 +68,10 @@
   .mark { position: absolute; pointer-events: none; border-radius: 3px;
     background: rgb(36 87 197 / 0.12); border: 1px solid rgb(36 87 197 / 0.55); }
   .pages .label { color: var(--muted); font-size: 12px; margin-top: -14px; }
+  /* Тонкая линия между листами — украшение экрана, в PDF её нет: страницы
+     приходят картинками, а линия живёт в разметке редактора. */
+  .pages .sep { width: min(100%, 820px); height: 1px; background: var(--line);
+    opacity: 0.7; margin: 2px 0; }
   @media (max-width: 760px) { main { grid-template-columns: 1fr; } .pages { display: none; } }
 </style>
 </head>
@@ -209,9 +213,21 @@ function renderPages(count) {
   }
   for (let i = sheets.length - 1; i >= count; i--) {
     observer.unobserve(sheets[i].firstElementChild);
+    // Номер листа и линия-разделитель — соседи листа в списке.
+    sheets[i].nextElementSibling?.remove();
     sheets[i].nextElementSibling?.remove();
     sheets[i].remove();
   }
+  // Линия между листами: одна на пару «лист → лист», у последнего не нужна.
+  pagesEl.querySelectorAll(".sep").forEach((sep) => sep.remove());
+  const labels = pagesEl.querySelectorAll(".label");
+  labels.forEach((label) => {
+    if (label.nextElementSibling) {
+      const sep = document.createElement("div");
+      sep.className = "sep";
+      label.after(sep);
+    }
+  });
   for (const img of pagesEl.querySelectorAll("img")) {
     if (visible.has(Number(img.dataset.page))) load(img);
   }
