@@ -936,6 +936,7 @@ impl App {
             .show(ui, |ui| {
                 ui.vertical_centered(|ui| {
                     let width = ui.available_width() * self.zoom;
+                    let page_count = self.pages.len();
                     for (i, page) in self.pages.iter().enumerate() {
                         let size = egui::vec2(width, width * 297.0 / 210.0);
                         // Страницу не видно — не просим её у потока вёрстки:
@@ -991,6 +992,24 @@ impl App {
                             }
                         }
                         ui.label(RichText::new(format!("{}", i + 1)).weak().small());
+                        // Тонкая линия между листами — украшение окна: страницы
+                        // рисуются отдельными растрами, в PDF её нет.
+                        if i + 1 < page_count {
+                            let (line, _) = ui
+                                .allocate_exact_size(egui::vec2(width, 5.0), egui::Sense::hover());
+                            let color = ui
+                                .visuals()
+                                .widgets
+                                .noninteractive
+                                .bg_stroke
+                                .color
+                                .gamma_multiply(0.6);
+                            ui.painter().hline(
+                                line.x_range().shrink(8.0),
+                                line.center().y,
+                                egui::Stroke::new(1.0, color),
+                            );
+                        }
                         ui.add_space(12.0);
                     }
                 });
