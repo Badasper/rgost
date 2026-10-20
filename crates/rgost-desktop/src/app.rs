@@ -13,7 +13,8 @@ use notify_debouncer_mini::{DebounceEventResult, Debouncer, new_debouncer};
 use rgost::{Anchor, CheckReport, Engine, Severity};
 
 use crate::model::{
-    DiskChange, Doc, anchor_rect, block_chars, byte_to_char, char_to_byte, line_char_range,
+    DiskChange, Doc, anchor_rect, anchors_between, anchors_in, blocks_chars, byte_to_char,
+    char_to_byte, line_char_range,
 };
 use crate::worker::{Event, Job, Worker};
 
@@ -90,16 +91,29 @@ pub struct App {
     goto: Option<(usize, usize)>,
     /// Прокрутить исходник к символу.
     reveal: Option<usize>,
-    /// Отладка: щелчок по странице (страница, пункты от верха), когда придёт вёрстка.
-    pending_click: Option<(usize, f32)>,
+    /// Отладка: щелчки по страницам (страница, пункты от верха), когда придёт
+    /// вёрстка; второй и следующие — с Shift.
+    pending_clicks: Vec<(usize, f32)>,
     /// Ширина страницы в окне, доля ширины панели.
     zoom: f32,
     /// Где на страницах блоки исходника (FR-28).
     anchors: Vec<Anchor>,
-    /// Курсор в исходнике, байт.
-    cursor: Option<usize>,
-    /// Блок под курсором — подсвечивается на странице.
-    focus: Option<Anchor>,
+    /// Выделение в исходнике, байты `(начало, конец)`; у курсора они равны.
+    cursor: Option<(usize, usize)>,
+    /// Блоки под выделением — подсвечиваются на страницах, в порядке документа.
+    focus: Vec<Anchor>,
+    /// Где по высоте окна начало первого подсвеченного блока в исходнике:
+    /// страницы ставят подсветку на тот же уровень.
+    focus_y: Option<f32>,
+    /// До этого момента страницы подгоняют подсветку к уровню исходника
+    /// каждый кадр: исходник сам может доехать до курсора кадром позже.
+    align_until: Option<Instant>,
+    /// `focus_y` прошлого кадра — заметить, что исходник ещё прокручивается.
+    aligned_y: Option<f32>,
+    /// На какой высоте окна показать строку `reveal` — уровень блока на странице.
+    reveal_level: Option<f32>,
+    /// Блок, с которого начато выделение на странице (для Shift и протяжки).
+    page_pick: Option<Anchor>,
     /// Прокрутить страницы к блоку под курсором в следующем кадре.
     scroll_to_focus: bool,
     /// Окно проблем открыто.
@@ -159,11 +173,16 @@ impl App {
             conflict: None,
             goto: None,
             reveal: None,
-            pending_click: None,
+            pending_clicks: Vec::new(),
             zoom: 0.95,
             anchors: Vec::new(),
             cursor: None,
-            focus: None,
+            focus: Vec::new(),
+            focus_y: None,
+            align_until: None,
+            aligned_y: None,
+            reveal_level: None,
+            page_pick: None,
             scroll_to_focus: false,
             problems_open: true,
             page_sizes: Vec::new(),
@@ -186,12 +205,14 @@ impl App {
         if let Some(path) = path {
             app.open(&path);
         }
-        // Отладка вместе со снимком: курсор на строку N исходника или щелчок
-        // по странице «страница:пункты от верха».
-        app.goto = std::env::var("RGOST_DESKTOP_LINE")
-            .ok()
-            .and_then(|n| n.parse().ok())
-            .map(|line| line_char_range(&app.doc.text, line));
+        // Отладка вместе со снимком: курсор на строку N исходника (или выделение
+        // строк «N-M») либо щелчок по странице «страница:пункты от верха».
+        app.goto = std::env::var("RGOST_DESKTOP_LINE").ok().and_then(|v| {
+            let (from, to) = v.split_once('-').unwrap_or((&v, &v));
+            let (start, _) = line_char_range(&app.doc.text, from.parse().ok()?);
+            let (_, end) = line_char_range(&app.doc.text, to.parse().ok()?);
+            Some((start, end))
+        });
         app.pending_pages_scroll = std::env::var("RGOST_DESKTOP_PAGES_SCROLL")
             .ok()
             .and_then(|n| n.parse().ok());
@@ -207,10 +228,17 @@ impl App {
         if app.screenshot.is_some() && std::env::var("RGOST_DESKTOP_EMBED").as_deref() != Ok("0") {
             cc.egui_ctx.set_embed_viewports(true);
         }
-        app.pending_click = std::env::var("RGOST_DESKTOP_CLICK").ok().and_then(|v| {
-            let (page, y) = v.split_once(':')?;
-            Some((page.parse().ok()?, y.parse().ok()?))
-        });
+        // «3:200,4:100» — щелчок и щелчок с Shift: выделение нескольких блоков.
+        app.pending_clicks = std::env::var("RGOST_DESKTOP_CLICK")
+            .map(|v| {
+                v.split(',')
+                    .filter_map(|c| {
+                        let (page, y) = c.split_once(':')?;
+                        Some((page.parse().ok()?, y.parse().ok()?))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         app
     }
 
@@ -334,17 +362,20 @@ impl App {
                     self.anchors = anchors;
                     // После пересборки блок мог сдвинуться — подсветка следует
                     // за ним, но страницы не прыгают, пока курсор в том же блоке.
-                    let had_focus = self.focus.is_some();
+                    let had_focus = !self.focus.is_empty();
                     self.focus = self
                         .cursor
-                        .and_then(|c| rgost::anchor_at(&self.anchors, c))
-                        .copied();
+                        .map(|(start, end)| anchors_in(&self.anchors, start, end))
+                        .unwrap_or_default();
                     // Курсор встал раньше, чем пришла вёрстка, — показать его блок.
-                    if !had_focus && self.focus.is_some() {
+                    if !had_focus && !self.focus.is_empty() {
                         self.scroll_to_focus = true;
                     }
-                    if let Some((page, y)) = self.pending_click.take() {
-                        self.select_on_page(page, y);
+                    let clicks = std::mem::take(&mut self.pending_clicks);
+                    for (k, &(page, y)) in clicks.iter().enumerate() {
+                        self.select_on_page(page, y, k > 0);
+                    }
+                    if !clicks.is_empty() {
                         // Настоящий щелчок — по видимой странице; отладочный — нет.
                         self.scroll_to_focus = true;
                     }
@@ -855,6 +886,8 @@ impl App {
         }
         // Номера строк и текст в одной прокрутке — всегда на одной высоте.
         let cursor_before = self.cursor;
+        // Исходник прокручен к выделению программно — страницы за ним не едут.
+        let mut revealed = false;
         let mut top_byte = None;
         let area = egui::ScrollArea::both()
             .id_salt("source")
@@ -1006,23 +1039,43 @@ impl App {
                     if output.response.changed() {
                         self.edited();
                     }
-                    // Выделение поставлено программно — показать его в прокрутке.
+                    // Выделение поставлено программно — показать его в прокрутке:
+                    // со страницы — на уровне блока на странице, иначе посередине.
+                    let level = self.reveal_level.take();
                     if let Some(at) = self.reveal.take() {
+                        revealed = true;
                         let rect = output
                             .galley
                             .pos_from_cursor(egui::text::CCursor::new(at))
                             .translate(output.galley_pos.to_vec2());
-                        ui.scroll_to_rect(rect.expand(24.0), Some(egui::Align::Center));
+                        match level {
+                            Some(y) => ui.scroll_to_rect(
+                                level_target(rect, y, ui.clip_rect()),
+                                Some(egui::Align::Min),
+                            ),
+                            None => ui.scroll_to_rect(rect.expand(24.0), Some(egui::Align::Center)),
+                        }
                     }
                     if output.response.has_focus()
                         && let Some(range) = output.cursor_range
                     {
-                        let cursor = char_to_byte(&self.doc.text, range.primary.index.0);
-                        if self.cursor != Some(cursor) {
-                            self.cursor = Some(cursor);
+                        let a = char_to_byte(&self.doc.text, range.primary.index.0);
+                        let b = char_to_byte(&self.doc.text, range.secondary.index.0);
+                        let selection = (a.min(b), a.max(b));
+                        if self.cursor != Some(selection) {
+                            self.cursor = Some(selection);
                             self.follow_cursor();
                         }
                     }
+                    // Уровень начала первого подсвеченного блока — для страниц.
+                    self.focus_y = self.focus.first().map(|a| {
+                        let at = byte_to_char(&self.doc.text, a.offset);
+                        output
+                            .galley
+                            .pos_from_cursor(egui::text::CCursor::new(at))
+                            .translate(output.galley_pos.to_vec2())
+                            .top()
+                    });
                     // Отладка: прокрутка к строке, как колесом (курсор на месте).
                     // Ждём вёрстку: без положений блоков страницам некуда ехать.
                     if !self.anchors.is_empty()
@@ -1058,7 +1111,7 @@ impl App {
         let offset = area.state.clamped_offset().y;
         let scrolled = (offset - self.source_offset).abs() > 0.5;
         self.source_offset = offset;
-        if self.cursor != cursor_before || self.scroll_to_focus || self.reveal.is_some() {
+        if self.cursor != cursor_before || self.scroll_to_focus || revealed {
             self.sync_quiet_until = Some(Instant::now() + Duration::from_millis(250));
         }
         let quiet = self.sync_quiet_until.is_some_and(|t| Instant::now() < t);
@@ -1071,40 +1124,82 @@ impl App {
         }
     }
 
-    /// Курсор переехал: подсветить его блок; если блок другой — прокрутить к нему.
+    /// Курсор или выделение переехали: подсветить их блоки; если блоки другие —
+    /// прокрутить страницы к ним.
     fn follow_cursor(&mut self) {
         let next = self
             .cursor
-            .and_then(|c| rgost::anchor_at(&self.anchors, c))
-            .copied();
-        if next.map(|a| a.offset) != self.focus.map(|a| a.offset) {
-            self.scroll_to_focus = next.is_some();
+            .map(|(start, end)| anchors_in(&self.anchors, start, end))
+            .unwrap_or_default();
+        let ends = |v: &[Anchor]| v.first().zip(v.last()).map(|(a, b)| (a.offset, b.offset));
+        if ends(&next) != ends(&self.focus) {
+            self.scroll_to_focus = !next.is_empty();
         }
         self.focus = next;
     }
 
     /// Щелчок по странице: блок под точкой подсвечивается и выделяется в
     /// исходнике, исходник прокручивается к нему (FR-28, страница → исходник).
-    fn select_on_page(&mut self, page: usize, y: f32) {
+    /// С `extend` (Shift) — все блоки от начатого раньше до этого.
+    fn select_on_page(&mut self, page: usize, y: f32, extend: bool) {
         let Some(anchor) = rgost::anchor_at_point(&self.anchors, page, y).copied() else {
             return;
         };
-        let (start, end) = block_chars(&self.doc.text, &self.anchors, &anchor);
-        self.focus = Some(anchor);
-        // Курсор уже в этом блоке — страницы не прыгают вслед за выделением.
-        self.cursor = Some(char_to_byte(&self.doc.text, end));
+        let pick = match self.page_pick {
+            Some(pick) if extend => pick,
+            _ => {
+                self.page_pick = Some(anchor);
+                anchor
+            }
+        };
+        self.select_blocks(anchors_between(&self.anchors, &pick, &anchor));
+    }
+
+    /// Подсвечивает блоки и выделяет их исходник.
+    fn select_blocks(&mut self, blocks: Vec<Anchor>) {
+        let Some((start, end)) = blocks_chars(&self.doc.text, &self.anchors, &blocks) else {
+            return;
+        };
+        self.focus = blocks;
+        // Курсор уже на этих блоках — страницы не прыгают вслед за выделением.
+        self.cursor = Some((
+            char_to_byte(&self.doc.text, start),
+            char_to_byte(&self.doc.text, end),
+        ));
         self.goto = Some((start, end));
     }
 
     fn pages(&mut self, ui: &mut egui::Ui) {
-        let focus = self.focus;
+        let focus = std::mem::take(&mut self.focus);
         let mut scroll = std::mem::take(&mut self.scroll_to_focus);
+        let now = Instant::now();
+        if scroll && !self.pages.is_empty() {
+            self.align_until = Some(now + Duration::from_millis(200));
+        }
+        // Исходник ещё плавно едет к курсору — подгонять, пока не встанет.
+        let moving = match (self.focus_y, self.aligned_y) {
+            (Some(a), Some(b)) => (a - b).abs() > 0.5,
+            _ => false,
+        };
+        if moving && self.align_until.is_some_and(|t| now < t) {
+            self.align_until = Some(now + Duration::from_millis(200));
+        }
+        self.aligned_y = self.focus_y;
+        // Подсветка — на уровне начала блока в исходнике, пока тот доезжает.
+        let aligning = self.align_until.is_some_and(|t| now < t) && self.focus_y.is_some();
+        if aligning {
+            ui.ctx().request_repaint();
+        }
+        let focus_y = self.focus_y;
         let mut sync = self.sync_pages.take();
         let mut clicked = None;
+        let mut drag = None;
+        // Прямоугольники листов в окне — перевести точку окна в точку листа.
+        let mut page_rects: Vec<egui::Rect> = Vec::new();
         // Какие страницы видны в этом кадре: только их и просим у потока вёрстки,
         // и только их текстуры держим в памяти.
         let mut visible: Vec<usize> = Vec::new();
-        let programmatic = scroll || sync.is_some();
+        let programmatic = scroll || aligning || sync.is_some();
         let mut jump_to_page = self
             .pending_pages_scroll
             .filter(|_| !self.anchors.is_empty());
@@ -1133,13 +1228,25 @@ impl App {
                         let rect = match page {
                             Some(texture) => {
                                 let image = egui::Image::from_texture((texture.id(), size))
-                                    .sense(egui::Sense::click());
+                                    .sense(egui::Sense::click_and_drag());
                                 let response = ui.add(image);
                                 if response.clicked()
                                     && let Some(pos) = response.interact_pointer_pos()
                                 {
                                     let scale = response.rect.width() / page_pt;
-                                    clicked = Some((i + 1, (pos.y - response.rect.top()) / scale));
+                                    let shift = ui.input(|i| i.modifiers.shift);
+                                    clicked =
+                                        Some((i + 1, (pos.y - response.rect.top()) / scale, shift));
+                                }
+                                // Протяжка — выделение блоков, в том числе через листы.
+                                let pointer = ui
+                                    .input(|i| (i.pointer.press_origin(), i.pointer.latest_pos()));
+                                if response.drag_started() {
+                                    drag = pointer.0.map(Drag::Start);
+                                } else if response.dragged() {
+                                    drag = pointer.1.map(Drag::Move);
+                                } else if response.drag_stopped() {
+                                    drag = pointer.1.map(Drag::Stop);
                                 }
                                 response
                                     .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -1151,6 +1258,7 @@ impl App {
                                 rect
                             }
                         };
+                        page_rects.push(rect);
                         let scale_here = rect.width() / page_pt;
                         if top_point.is_none() && rect.bottom() > ui.clip_rect().top() {
                             let y = (ui.clip_rect().top() - rect.top()).max(0.0) / scale_here;
@@ -1172,10 +1280,11 @@ impl App {
                             ui.scroll_to_rect(target, Some(egui::Align::Min));
                             sync = None;
                         }
-                        if let Some(anchor) = focus.filter(|a| a.page == i + 1) {
+                        for (k, anchor) in focus.iter().enumerate().filter(|(_, a)| a.page == i + 1)
+                        {
                             let scale = rect.width() / page_pt;
                             let (x0, y0, x1, y1) =
-                                anchor_rect(&anchor, (rect.left(), rect.top()), scale);
+                                anchor_rect(anchor, (rect.left(), rect.top()), scale);
                             let mark =
                                 egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1));
                             let color = ui.visuals().selection.bg_fill;
@@ -1189,8 +1298,15 @@ impl App {
                                 0.0,
                                 color,
                             );
-                            if scroll {
-                                ui.scroll_to_rect(mark, Some(egui::Align::Center));
+                            // Первый блок — на уровень его начала в исходнике.
+                            if k == 0 && (scroll || aligning) {
+                                match focus_y {
+                                    Some(y) => ui.scroll_to_rect(
+                                        level_target(mark, y, ui.clip_rect()),
+                                        Some(egui::Align::Min),
+                                    ),
+                                    None => ui.scroll_to_rect(mark, Some(egui::Align::Center)),
+                                }
                                 scroll = false;
                             }
                         }
@@ -1237,8 +1353,53 @@ impl App {
         {
             self.sync_source = Some(anchor.offset);
         }
-        if let Some((page, y)) = clicked {
-            self.select_on_page(page, y);
+        self.focus = focus;
+        // Точка окна → лист и пункты от его верха.
+        let to_page = |pos: egui::Pos2| {
+            let i = page_rects
+                .iter()
+                .position(|r| pos.y < r.bottom())
+                .unwrap_or(page_rects.len().checked_sub(1)?);
+            let rect = page_rects[i];
+            let (page_w, page_h) = self.page_sizes.get(i).copied().unwrap_or((595.28, 841.89));
+            let y = ((pos.y - rect.top()) / (rect.width() / page_w)).clamp(0.0, page_h);
+            Some((i + 1, y))
+        };
+        let drag = drag.and_then(|d| Some((d, to_page(d.pos())?)));
+        let mut selected = false;
+        if let Some((page, y, shift)) = clicked {
+            self.select_on_page(page, y, shift);
+            selected = true;
+        }
+        match drag {
+            Some((Drag::Start(_), (page, y))) => {
+                self.page_pick = rgost::anchor_at_point(&self.anchors, page, y).copied();
+            }
+            Some((Drag::Move(_), (page, y))) => {
+                if let (Some(pick), Some(here)) = (
+                    self.page_pick,
+                    rgost::anchor_at_point(&self.anchors, page, y),
+                ) {
+                    self.focus = anchors_between(&self.anchors, &pick, here);
+                }
+            }
+            Some((Drag::Stop(_), (page, y))) => {
+                self.select_on_page(page, y, true);
+                selected = true;
+            }
+            None => {}
+        }
+        // Исходник встанет так, чтобы первый выделенный блок был на уровне
+        // своей подсветки на странице.
+        if selected && let Some(first) = self.focus.first() {
+            self.reveal_level = page_rects.get(first.page - 1).map(|rect| {
+                let (page_w, _) = self
+                    .page_sizes
+                    .get(first.page - 1)
+                    .copied()
+                    .unwrap_or((595.28, 841.89));
+                rect.top() + first.top * rect.width() / page_w
+            });
         }
         self.visible = visible;
         self.request_visible_pages();
@@ -1451,6 +1612,32 @@ fn encode_png(image: &ColorImage) -> Option<Vec<u8>> {
 }
 
 /// Подпись сочетания клавиш без символа ⌘ (его нет во встроенных шрифтах).
+/// Протяжка мышью по страницам: точки окна.
+#[derive(Clone, Copy)]
+enum Drag {
+    Start(egui::Pos2),
+    Move(egui::Pos2),
+    Stop(egui::Pos2),
+}
+
+impl Drag {
+    fn pos(self) -> egui::Pos2 {
+        match self {
+            Drag::Start(p) | Drag::Move(p) | Drag::Stop(p) => p,
+        }
+    }
+}
+
+/// Цель прокрутки (по верху), после которой `rect` окажется на высоте `y`
+/// окна — в пределах видимой области `clip`, не вплотную к её краям.
+fn level_target(rect: egui::Rect, y: f32, clip: egui::Rect) -> egui::Rect {
+    let d = (y - clip.top()).clamp(8.0, (clip.height() - 40.0).max(8.0));
+    egui::Rect::from_min_max(
+        egui::pos2(clip.left(), rect.top() - d),
+        egui::pos2(clip.right(), rect.top() - d + 1.0),
+    )
+}
+
 fn shortcut(key: &str) -> String {
     if cfg!(target_os = "macos") {
         format!("Cmd+{key}")

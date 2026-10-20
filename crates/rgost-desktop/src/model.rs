@@ -187,6 +187,47 @@ pub fn block_chars(
     (start, start + trimmed)
 }
 
+/// Блоки, которые задевает выделение исходника `[start, end)` (байты): блок,
+/// где выделение начинается, и все, что начинаются внутри него. Пустое
+/// выделение (курсор) — один блок курсора. Порядок — как в документе.
+pub fn anchors_in(anchors: &[rgost::Anchor], start: usize, end: usize) -> Vec<rgost::Anchor> {
+    let Some(first) = rgost::anchor_at(anchors, start).map(|a| a.offset) else {
+        return Vec::new();
+    };
+    let mut picked: Vec<rgost::Anchor> = anchors
+        .iter()
+        .filter(|a| a.offset == first || (a.offset > first && a.offset < end))
+        .copied()
+        .collect();
+    picked.sort_by_key(|a| (a.offset, a.page));
+    picked
+}
+
+/// Блоки от `a` до `b` включительно (в любом порядке) — щелчок с Shift или
+/// протяжка по страницам.
+pub fn anchors_between(
+    anchors: &[rgost::Anchor],
+    a: &rgost::Anchor,
+    b: &rgost::Anchor,
+) -> Vec<rgost::Anchor> {
+    let (lo, hi) = (a.offset.min(b.offset), a.offset.max(b.offset));
+    anchors_in(anchors, lo, hi + 1)
+}
+
+/// Исходник нескольких блоков в символах: от начала первого до конца последнего.
+pub fn blocks_chars(
+    text: &str,
+    anchors: &[rgost::Anchor],
+    picked: &[rgost::Anchor],
+) -> Option<(usize, usize)> {
+    let first = picked.iter().min_by_key(|a| a.offset)?;
+    let last = picked.iter().max_by_key(|a| a.offset)?;
+    Some((
+        block_chars(text, anchors, first).0,
+        block_chars(text, anchors, last).1,
+    ))
+}
+
 /// Прямоугольник блока на картинке страницы: `scale` — пикселей окна на
 /// пункт, `origin` — левый верхний угол картинки. Возвращает
 /// `(x0, y0, x1, y1)` в координатах окна.
@@ -303,6 +344,46 @@ mod tests {
             "т",
             "середина «т» — к её началу, один символ"
         );
+    }
+
+    fn at(offset: usize, page: usize, top: f32) -> rgost::Anchor {
+        rgost::Anchor {
+            offset,
+            page,
+            top,
+            bottom: top + 20.0,
+            left: 70.0,
+            right: 560.0,
+        }
+    }
+
+    /// Выделение через несколько блоков подсвечивает каждый из них, курсор —
+    /// один; обратно — от начала первого блока до конца последнего.
+    #[test]
+    fn selection_spans_several_blocks() {
+        let text = "# Р\n\nПервый.\n\nВторой.\n\nТретий.\n";
+        let anchors = [
+            at(0, 1, 50.0),
+            at(6, 1, 80.0),
+            at(21, 1, 110.0),
+            at(36, 2, 60.0),
+        ];
+        let offsets = |v: Vec<rgost::Anchor>| v.iter().map(|a| a.offset).collect::<Vec<_>>();
+        assert_eq!(offsets(anchors_in(&anchors, 10, 10)), [6]);
+        assert_eq!(offsets(anchors_in(&anchors, 10, 25)), [6, 21]);
+        // Выделение кончается ровно на начале блока — его не задевает.
+        assert_eq!(offsets(anchors_in(&anchors, 0, 21)), [0, 6]);
+        assert_eq!(
+            offsets(anchors_between(&anchors, &anchors[3], &anchors[1])),
+            [6, 21, 36]
+        );
+        let picked = anchors_between(&anchors, &anchors[1], &anchors[2]);
+        let (s, e) = blocks_chars(text, &anchors, &picked).unwrap();
+        assert_eq!(
+            text.chars().skip(s).take(e - s).collect::<String>(),
+            "Первый.\n\nВторой."
+        );
+        assert!(blocks_chars(text, &anchors, &[]).is_none());
     }
 
     #[test]
