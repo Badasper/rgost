@@ -7,8 +7,10 @@
 // Основные надписи — по ГОСТ Р 2.104-2023 (формы 2 и 2а), лист регистрации
 // изменений — по форме 3 ГОСТ Р 2.503-2023.
 
-#let thin = 0.25mm
-#let thick = 0.5mm
+// Толщины линий рамки и таблиц. Не `thin`/`thick`: так в математике Typst
+// называются пробелы, и `$a \, b$` вывел бы длину текстом.
+#let line-thin = 0.25mm
+#let line-thick = 0.5mm
 
 // Профиль доступен вспомогательным функциям через состояние.
 #let cfg = state("rgost-profile", none)
@@ -26,8 +28,8 @@
 // приложение Б (формы 2 и 2а). Линии — основные и тонкие (п. 5.2).
 
 // Вертикальные и горизонтальные линии сетки: основная или тонкая.
-#let vl(x, start: 0, end: none, w: thick) = grid.vline(x: x, start: start, end: end, stroke: w)
-#let hl(y, start: 0, end: none, w: thin) = grid.hline(y: y, start: start, end: end, stroke: w)
+#let vl(x, start: 0, end: none, w: line-thick) = grid.vline(x: x, start: start, end: end, stroke: w)
+#let hl(y, start: 0, end: none, w: line-thin) = grid.hline(y: y, start: start, end: end, stroke: w)
 
 // Графа подписи: роль, фамилия, подпись, дата (графы 10–13).
 #let roles(meta) = {
@@ -56,7 +58,7 @@
     ..range(1, 6).map(x => vl(x, end: 3)),
     ..range(2, 6).map(x => vl(x, start: 3)),
     hl(1, end: 5), hl(2, end: 5),
-    hl(3, w: thick),
+    hl(3, w: line-thick),
     ..range(4, 8).map(y => hl(y, end: 5)),
     ..change-headers.enumerate().map(((i, t)) => c(x: i, y: 2, field(size: 7pt, t))),
     ..roles(meta)
@@ -68,7 +70,7 @@
       .flatten(),
     // Графа 2 — обозначение; графа 35 — версия.
     c(x: 5, y: 0, colspan: 6, rowspan: 3, field(size: 14pt, or-empty(meta.designation))),
-    vl(11, end: 3, w: thin),
+    vl(11, end: 3, w: line-thin),
     hl(1, start: 11),
     c(x: 11, y: 0, field(size: 6pt)[Вер.]),
     c(x: 11, y: 1, rowspan: 2, field(or-empty(meta.version))),
@@ -82,12 +84,12 @@
       }
     })),
     // Графы 4, 7, 8 — литера, лист, листов.
-    vl(7, start: 4, end: 5, w: thin),
-    vl(8, start: 4, end: 5, w: thin),
+    vl(7, start: 4, end: 5, w: line-thin),
+    vl(8, start: 4, end: 5, w: line-thin),
     vl(9, start: 3, end: 5),
     vl(10, start: 3, end: 5),
     hl(4, start: 6),
-    hl(5, start: 6, w: thick),
+    hl(5, start: 6, w: line-thick),
     c(x: 6, y: 3, colspan: 3, field(size: 7pt)[Лит.]),
     c(x: 9, y: 3, field(size: 7pt)[Лист]),
     c(x: 10, y: 3, colspan: 2, field(size: 7pt)[Листов]),
@@ -124,7 +126,7 @@
 #let side-graphs(items) = grid(
   columns: (5mm, 7mm),
   rows: items.map(((_, h)) => h),
-  stroke: thick,
+  stroke: line-thick,
   align: center + horizon,
   ..items.map(((label, _)) => (rotate(-90deg, reflow: true, field(size: 6.5pt, label)), [])).flatten(),
 )
@@ -163,7 +165,7 @@
       place(top + left, dx: f.left, dy: f.top, rect(
         width: p.page.width - f.left - f.right,
         height: p.page.height - f.top - f.bottom,
-        stroke: thick,
+        stroke: line-thick,
       ))
       let sheet = counter(page).get().first()
       let stamp = if pg == first {
@@ -171,7 +173,7 @@
       } else {
         form2a(meta, sheet)
       }
-      place(bottom + right, dx: -f.right, dy: -f.bottom, box(stroke: thick, stamp))
+      place(bottom + right, dx: -f.right, dy: -f.bottom, box(stroke: line-thick, stamp))
       margin-graphs(p, pg == first)
       // Графы 31 и 32 — под рамкой.
       place(bottom + right, dx: -f.right, dy: -0.8mm, box(width: 185mm, {
@@ -199,12 +201,12 @@
     position
     v(2mm)
   }
-  box(width: 35mm, height: 0.8em, stroke: (bottom: thin))
+  box(width: 35mm, height: 0.8em, stroke: (bottom: line-thin))
   h(2mm)
   name
   v(4mm)
-  [«#box(width: 8mm, height: 0.8em, stroke: (bottom: thin))» ]
-  box(width: 30mm, height: 0.8em, stroke: (bottom: thin))
+  [«#box(width: 8mm, height: 0.8em, stroke: (bottom: line-thin))» ]
+  box(width: 30mm, height: 0.8em, stroke: (bottom: line-thin))
   [ #year г.]
 })
 
@@ -356,7 +358,7 @@
   table(
     columns: (52fr, 73fr, 72fr, 61fr, 81fr, 92fr, 89fr, 145fr, 83fr, 53fr),
     rows: (8mm, auto, auto) + (8mm,) * rows,
-    stroke: thin,
+    stroke: line-thin,
     table.header(
       table.cell(colspan: 10, head(text(size: 10pt, title))),
       table.cell(rowspan: 2, head[Изм.]),
@@ -413,7 +415,7 @@
   block(below: 1.2em, table(
     columns: (1fr,) * columns,
     inset: (x: 1.5mm, y: pad-y),
-    stroke: thin,
+    stroke: line-thin,
     // Значения — по центру графы и строки (п. 6.8.22); боковик — слева.
     align: (x, _) => if x == 0 and columns > 1 { left + horizon } else { center + horizon },
     table.header(
@@ -465,7 +467,7 @@
 #let missing-image(path) = rect(
   width: 75%,
   height: 40mm,
-  stroke: (paint: red, thickness: thin, dash: "dashed"),
+  stroke: (paint: red, thickness: line-thin, dash: "dashed"),
   align(center + horizon, text(fill: red)[нет файла: #raw(path)]),
 )
 

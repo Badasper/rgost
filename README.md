@@ -85,7 +85,8 @@ make import DOCX=отчёт.docx OUT=отчёт
 ```
 
 Демо — руководство по эксплуатации метеостанции с рисунками, таблицами,
-формулой и приложением: [examples/demo/document.md](examples/demo/document.md).
+формулами (преобразования Фурье и Лапласа, бином Ньютона), широкой таблицей
+на альбомных листах и приложением: [examples/demo/document.md](examples/demo/document.md).
 Цели `make` по умолчанию работают с ним:
 
 ```bash

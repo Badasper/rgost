@@ -184,6 +184,11 @@ impl Conv<'_, '_> {
                 let (a, b) = (self.arg(), self.arg());
                 out.push_str(&format!(" frac({a}, {b}) "));
             }
+            // Биномиальный коэффициент: бином Ньютона, формула Бернулли.
+            "binom" | "dbinom" | "tbinom" => {
+                let (n, k) = (self.arg(), self.arg());
+                out.push_str(&format!(" binom({n}, {k}) "));
+            }
             "sqrt" => {
                 if self.tokens.get(self.pos) == Some(&Tok::Char('[')) {
                     self.pos += 1;
@@ -210,6 +215,11 @@ impl Conv<'_, '_> {
             "mathbf" | "bm" | "boldsymbol" => {
                 let body = self.arg();
                 out.push_str(&format!(" bold({body}) "));
+            }
+            // Рукописные буквы: знаки преобразований Фурье и Лапласа.
+            "mathcal" => {
+                let body = self.arg();
+                out.push_str(&format!(" cal({body}) "));
             }
             "left" | "right" | "big" | "Big" | "bigg" | "Bigg" => {}
             "\\" => out.push_str(" \\ "),
@@ -407,6 +417,18 @@ mod tests {
         assert_eq!(t(r"\sqrt{x}"), "sqrt(x)");
         assert_eq!(t(r"\sqrt[3]{x}"), "root(3, x)");
         assert_eq!(t(r"x_{10}^{2n}"), "x_10^(2 n)");
+    }
+
+    #[test]
+    fn binomials_and_transforms() {
+        assert_eq!(
+            t(r"(a+b)^n = \sum_{k=0}^{n} \binom{n}{k} a^{n-k} b^k"),
+            "(a+b)^n = sum_(k=0)^n binom(n, k) a^(n-k) b^k"
+        );
+        assert_eq!(
+            t(r"\mathcal{L}\{f\}(s) = \int_0^{\infty} f(t) e^{-st} dt"),
+            "cal(L) \\{f\\}(s) = integral_0^(infinity) f(t) e^(-s t) d t"
+        );
     }
 
     #[test]
