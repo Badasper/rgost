@@ -15,7 +15,7 @@ mod refs;
 mod tree;
 
 use rgost_core::diag::{Allow, Diagnostic, Span};
-use rgost_core::ir::{Block, Container, Document};
+use rgost_core::ir::{Block, Container, Document, Inline};
 use rgost_core::metadata::Metadata;
 
 use convert::{Flat, attach_captions, plain};
@@ -145,7 +145,7 @@ fn flatten<'src>(
                         ));
                     }
                 }
-                out.extend(converted.flats);
+                out.extend(converted.flats.into_iter().map(page_break));
             }
             Segment::Div {
                 class,
@@ -159,11 +159,12 @@ fn flatten<'src>(
                 match class {
                     Some("note") => out.push(Flat::Block(Block::Note(container))),
                     Some("where") => out.push(Flat::Block(Block::Where(container))),
+                    Some("landscape") => out.push(Flat::Block(Block::Landscape(container))),
                     other => {
                         diags.push(Diagnostic::warning(
                             "parse::unknown-div",
                             format!(
-                                "неизвестный блок `::: {}`: поддерживаются note и where",
+                                "неизвестный блок `::: {}`: поддерживаются note, where и landscape",
                                 other.unwrap_or("")
                             ),
                             span,
@@ -177,9 +178,44 @@ fn flatten<'src>(
     out
 }
 
+/// Абзац из одной команды `\newpage` (или `\pagebreak`) — разрыв страницы.
+fn page_break(flat: Flat<'_>) -> Flat<'_> {
+    match flat {
+        Flat::Block(Block::Paragraph(p))
+            if matches!(
+                p.content.as_slice(),
+                [Inline::Text(t)] if matches!(t.trim(), "\\newpage" | "\\pagebreak")
+            ) =>
+        {
+            Flat::Block(Block::PageBreak(p.span))
+        }
+        other => other,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn landscape_div_and_page_break() {
+        let src = "# Раздел\n\nТекст.\n\n\\newpage\n\n::: landscape\nШирокая таблица.\n:::\n";
+        let parsed = parse(src);
+        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+        let Block::Section(s) = &parsed.document.body[0] else {
+            panic!("раздел")
+        };
+        assert!(
+            matches!(s.children[1], Block::PageBreak(_)),
+            "{:?}",
+            s.children[1]
+        );
+        assert!(
+            matches!(&s.children[2], Block::Landscape(c) if c.children.len() == 1),
+            "{:?}",
+            s.children[2]
+        );
+    }
 
     const META: &str = "+++\n[document]\ntitle = \"Т\"\n+++\n\n# Раздел\n";
 

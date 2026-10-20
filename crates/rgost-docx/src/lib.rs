@@ -46,21 +46,7 @@ pub fn export(doc: &Document<'_>, profile: &Profile, root: &Path) -> Result<Expo
     let title_page = layout.title_page.unwrap_or(true);
     let (year, ..) = rgost_core::date::today();
 
-    // Поля листа: с рамкой — от рамки плюс отступ текста (п. 5.1.3); снизу — место
-    // под форму 2а, форма 2 выше — Word сам отодвинет текст на первом листе.
-    let (left, right, top, bottom) = if frame {
-        let f = &profile.frame;
-        let t = &profile.text;
-        (
-            f.left.0 + t.inset_horizontal.0,
-            f.right.0 + t.inset_horizontal.0,
-            f.top.0 + t.inset_vertical.0,
-            f.bottom.0 + 15.0 + t.inset_vertical.0,
-        )
-    } else {
-        let m = &profile.frameless;
-        (m.left.0, m.right.0, m.top.0, m.bottom.0)
-    };
+    let (left, right, top, bottom) = portrait_margins(profile, frame);
     let pg = format!(
         r#"<w:pgSz w:w="{}" w:h="{}"/><w:pgMar w:top="{}" w:right="{}" w:bottom="{}" w:left="{}" w:header="{}" w:footer="{}" w:gutter="0"/>"#,
         xml::tw(profile.page.width.0),
@@ -79,6 +65,24 @@ pub fn export(doc: &Document<'_>, profile: &Profile, root: &Path) -> Result<Expo
         r#"<w:footerReference w:type="default" r:id="rIdFooterNum"/>"#
     };
     let title_pg = if frame { "<w:titlePg/>" } else { "" };
+    // Альбомный раздел: лист повёрнут по часовой стрелке — подшивка сверху,
+    // место основной надписи слева (рамка — в своём колонтитуле, без надписи).
+    let pg_land = format!(
+        r#"<w:pgSz w:w="{}" w:h="{}" w:orient="landscape"/><w:pgMar w:top="{}" w:right="{}" w:bottom="{}" w:left="{}" w:header="{}" w:footer="{}" w:gutter="0"/>"#,
+        xml::tw(profile.page.height.0),
+        xml::tw(profile.page.width.0),
+        xml::tw(left),
+        xml::tw(top),
+        xml::tw(right),
+        xml::tw(bottom),
+        xml::tw(5.0),
+        xml::tw(if frame { 5.0 } else { 10.0 }),
+    );
+    let refs_land = if frame {
+        r#"<w:headerReference w:type="default" r:id="rIdHeaderLand"/><w:footerReference w:type="default" r:id="rIdFooterLand"/>"#
+    } else {
+        refs
+    };
 
     let mut document = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -91,15 +95,32 @@ pub fn export(doc: &Document<'_>, profile: &Profile, root: &Path) -> Result<Expo
             r#"<w:p><w:pPr><w:sectPr><w:footnotePr><w:numRestart w:val="eachPage"/></w:footnotePr>{pg}</w:sectPr></w:pPr></w:p>"#
         ));
     }
-    document.push_str(&body.xml);
-    document.push_str(&format!(
-        "<w:sectPr>{refs}{footnote_pr}{pg}{title_pg}</w:sectPr></w:body></w:document>"
-    ));
+    // Разделы тела: книжные и альбомные по маркерам. «Особый первый лист»
+    // (форма 2) — только у первого раздела, дальше — форма 2а.
+    let portrait = |first: bool| {
+        let title_pg = if first { title_pg } else { "" };
+        format!("<w:sectPr>{refs}{footnote_pr}{pg}{title_pg}</w:sectPr>")
+    };
+    let landscape = format!("<w:sectPr>{refs_land}{footnote_pr}{pg_land}</w:sectPr>");
+    let mut first = true;
+    let mut rest = body.xml.as_str();
+    while let Some(at) = rest.find(body::LANDSCAPE_START) {
+        document.push_str(&rest[..at]);
+        document.push_str(&format!("<w:p><w:pPr>{}</w:pPr></w:p>", portrait(first)));
+        first = false;
+        rest = &rest[at + body::LANDSCAPE_START.len()..];
+        let end = rest.find(body::LANDSCAPE_END).unwrap_or(rest.len());
+        document.push_str(&rest[..end]);
+        document.push_str(&format!("<w:p><w:pPr>{landscape}</w:pPr></w:p>"));
+        rest = rest.get(end + body::LANDSCAPE_END.len()..).unwrap_or("");
+    }
+    document.push_str(rest);
+    document.push_str(&format!("{}</w:body></w:document>", portrait(first)));
 
     let mut parts: Vec<(String, Cow<'_, [u8]>)> = vec![
         (
             "[Content_Types].xml".into(),
-            Cow::Owned(content_types(frame, &body.media).into_bytes()),
+            Cow::Owned(content_types(frame, body.landscape, &body.media).into_bytes()),
         ),
         (
             "_rels/.rels".into(),
@@ -115,7 +136,7 @@ pub fn export(doc: &Document<'_>, profile: &Profile, root: &Path) -> Result<Expo
         ),
         (
             "word/_rels/document.xml.rels".into(),
-            Cow::Owned(document_rels(frame, &body.media).into_bytes()),
+            Cow::Owned(document_rels(frame, body.landscape, &body.media).into_bytes()),
         ),
         (
             "word/styles.xml".into(),
@@ -147,6 +168,16 @@ pub fn export(doc: &Document<'_>, profile: &Profile, root: &Path) -> Result<Expo
             "word/footer2.xml".into(),
             Cow::Owned(frame::footer_form(&doc.meta, false).into_bytes()),
         ));
+        if body.landscape {
+            parts.push((
+                "word/header2.xml".into(),
+                Cow::Owned(frame::header_with_landscape_frame().into_bytes()),
+            ));
+            parts.push((
+                "word/footer4.xml".into(),
+                Cow::Owned(frame::footer_empty().into_bytes()),
+            ));
+        }
     } else {
         parts.push((
             "word/footer3.xml".into(),
@@ -190,7 +221,25 @@ const ROOT_RELS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"
 const SETTINGS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:updateFields w:val="true"/><w:autoHyphenation/><w:defaultTabStop w:val="709"/><w:characterSpacingControl w:val="doNotCompress"/><w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>"#;
 
-fn content_types(frame: bool, media: &[body::Media]) -> String {
+/// Поля книжного листа, мм: (левое, правое, верхнее, нижнее). С рамкой — от
+/// рамки плюс отступ текста (п. 5.1.3); снизу — место под форму 2а, форма 2
+/// выше — Word сам отодвинет текст на первом листе.
+pub(crate) fn portrait_margins(profile: &Profile, frame: bool) -> (f64, f64, f64, f64) {
+    if frame {
+        let (f, t) = (&profile.frame, &profile.text);
+        (
+            f.left.0 + t.inset_horizontal.0,
+            f.right.0 + t.inset_horizontal.0,
+            f.top.0 + t.inset_vertical.0,
+            f.bottom.0 + 15.0 + t.inset_vertical.0,
+        )
+    } else {
+        let m = &profile.frameless;
+        (m.left.0, m.right.0, m.top.0, m.bottom.0)
+    }
+}
+
+fn content_types(frame: bool, landscape: bool, media: &[body::Media]) -> String {
     let mut overrides = String::from(
         r#"<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/word/fontTable.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml"/><Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>"#,
     );
@@ -200,6 +249,11 @@ fn content_types(frame: bool, media: &[body::Media]) -> String {
         overrides.push_str(&format!(
             r#"<Override PartName="/word/header1.xml" ContentType="{hdr}"/><Override PartName="/word/footer1.xml" ContentType="{ftr}"/><Override PartName="/word/footer2.xml" ContentType="{ftr}"/>"#
         ));
+        if landscape {
+            overrides.push_str(&format!(
+                r#"<Override PartName="/word/header2.xml" ContentType="{hdr}"/><Override PartName="/word/footer4.xml" ContentType="{ftr}"/>"#
+            ));
+        }
     } else {
         overrides.push_str(&format!(
             r#"<Override PartName="/word/footer3.xml" ContentType="{ftr}"/>"#
@@ -225,7 +279,7 @@ fn content_types(frame: bool, media: &[body::Media]) -> String {
     )
 }
 
-fn document_rels(frame: bool, media: &[body::Media]) -> String {
+fn document_rels(frame: bool, landscape: bool, media: &[body::Media]) -> String {
     let base = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     let mut rels = format!(
         r#"<Relationship Id="rIdStyles" Type="{base}/styles" Target="styles.xml"/><Relationship Id="rIdSettings" Type="{base}/settings" Target="settings.xml"/><Relationship Id="rIdFonts" Type="{base}/fontTable" Target="fontTable.xml"/><Relationship Id="rIdFootnotes" Type="{base}/footnotes" Target="footnotes.xml"/>"#
@@ -234,6 +288,11 @@ fn document_rels(frame: bool, media: &[body::Media]) -> String {
         rels.push_str(&format!(
             r#"<Relationship Id="rIdHeader" Type="{base}/header" Target="header1.xml"/><Relationship Id="rIdFooter2" Type="{base}/footer" Target="footer1.xml"/><Relationship Id="rIdFooter2a" Type="{base}/footer" Target="footer2.xml"/>"#
         ));
+        if landscape {
+            rels.push_str(&format!(
+                r#"<Relationship Id="rIdHeaderLand" Type="{base}/header" Target="header2.xml"/><Relationship Id="rIdFooterLand" Type="{base}/footer" Target="footer4.xml"/>"#
+            ));
+        }
     } else {
         rels.push_str(&format!(
             r#"<Relationship Id="rIdFooterNum" Type="{base}/footer" Target="footer3.xml"/>"#

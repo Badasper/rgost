@@ -74,6 +74,8 @@ pub struct Para {
     pub toc: bool,
     /// Абзац завершает раздел Word (`w:sectPr` в свойствах).
     pub section_end: bool,
+    /// Раздел, который кончается этим абзацем, — альбомный.
+    pub landscape: bool,
     /// Отступ первой строки плюс левый, в твипах.
     pub indent: i64,
     /// Номер абзаца тела для сообщений (с 1; 0 — не в теле).
@@ -135,6 +137,18 @@ pub struct Package {
     pub title: Option<String>,
     /// Таблицы колонтитулов: строки → тексты ячеек.
     pub stamp_tables: Vec<Vec<Vec<String>>>,
+    /// Последний раздел (свойства — в `w:body/w:sectPr`) альбомный.
+    pub last_landscape: bool,
+}
+
+/// Раздел Word с альбомной ориентацией: `w:orient` или ширина больше высоты.
+fn is_landscape(sect: &Element) -> bool {
+    let Some(size) = sect.child("w:pgSz") else {
+        return false;
+    };
+    let dim = |k: &str| size.attr(k).and_then(|v| v.parse::<i64>().ok());
+    size.attr("w:orient") == Some("landscape")
+        || matches!((dim("w:w"), dim("w:h")), (Some(w), Some(h)) if w > h)
 }
 
 /// Стиль из `styles.xml`.
@@ -289,6 +303,7 @@ pub fn read(bytes: &[u8], notes: &mut Notes) -> Result<Package, PackageError> {
         media,
         title,
         stamp_tables,
+        last_landscape: body_elem.child("w:sectPr").is_some_and(is_landscape),
     })
 }
 
@@ -597,6 +612,9 @@ impl Reader<'_> {
             runs: Vec::new(),
             toc,
             section_end: ppr.is_some_and(|x| x.child("w:sectPr").is_some()),
+            landscape: ppr
+                .and_then(|x| x.child("w:sectPr"))
+                .is_some_and(is_landscape),
             indent,
             index: self.para_index,
         };

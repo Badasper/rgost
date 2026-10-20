@@ -189,3 +189,49 @@ fn figure_width_reaches_template() {
     assert!(markup.contains("fit-image(\"b.png\", 60.0mm)"), "{markup}");
     assert!(markup.contains("fit-image(\"c.png\", 75%)"), "{markup}");
 }
+
+/// Альбомные листы (`::: landscape`) и разрыв страницы (`\newpage`): лист в
+/// блоке повёрнут, до и после — книжные; метки блоков на альбомном листе — в его
+/// поле набора.
+#[test]
+fn landscape_pages_and_page_break() {
+    let src = "+++\n[layout]\ntitle_page = false\n+++\n\n# Раздел\n\nПервый лист.\n\n\\newpage\n\nВторой лист.\n\n::: landscape\nТекст вдоль длинной стороны.\n:::\n\nСнова книжный лист.\n";
+    let mut parsed = rgost_parse::parse(src);
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    numbering::number(&mut parsed.document, &Profile::default());
+    let rendered = TypstRenderer
+        .render_with(
+            &parsed.document,
+            &Profile::default(),
+            &manifest("tests/fixtures"),
+            rgost_render::RenderOptions::FULL,
+        )
+        .unwrap();
+    assert!(
+        rendered.diagnostics().is_empty(),
+        "{:?}",
+        rendered.diagnostics()
+    );
+    assert_eq!(
+        rendered.page_count(),
+        4,
+        "лист, \\newpage, альбомный, книжный"
+    );
+    let sizes: Vec<(u32, u32)> = (1..=4)
+        .map(|p| {
+            let px = rendered.page_rgba(p, 10.0).unwrap();
+            (px.width, px.height)
+        })
+        .collect();
+    assert!(
+        sizes[0].1 > sizes[0].0 && sizes[1].1 > sizes[1].0,
+        "{sizes:?}"
+    );
+    assert!(sizes[2].0 > sizes[2].1, "третий лист альбомный: {sizes:?}");
+    assert!(sizes[3].1 > sizes[3].0, "{sizes:?}");
+    let at = src.find("Текст вдоль").unwrap();
+    let a = rgost_core::output::anchor_at(rendered.anchors(), at).unwrap();
+    assert_eq!(a.page, 3);
+    // Альбомный лист 842 пт шириной: поле набора шире, чем у книжного (595 пт).
+    assert!(a.right > 700.0 && a.left > 70.0, "{a:?}");
+}

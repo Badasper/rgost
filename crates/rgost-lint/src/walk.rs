@@ -39,7 +39,7 @@ pub fn blocks<'a, 'src>(blocks_: &'a [Block<'src>], f: &mut impl FnMut(&'a Block
                     blocks(&item.blocks, f);
                 }
             }
-            Block::Note(c) | Block::Where(c) => blocks(&c.children, f),
+            Block::Note(c) | Block::Where(c) | Block::Landscape(c) => blocks(&c.children, f),
             Block::Footnote(n) => blocks(&n.blocks, f),
             _ => {}
         }

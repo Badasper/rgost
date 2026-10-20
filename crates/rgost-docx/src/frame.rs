@@ -246,6 +246,23 @@ pub fn header_with_frame() -> String {
     )
 }
 
+/// Верхний колонтитул альбомного листа: рамка книжного листа, повёрнутого по
+/// часовой стрелке, — подшивка (20 мм) сверху, по 5 мм с остальных сторон.
+pub fn header_with_landscape_frame() -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:hdr {HDR_NS}><w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr><w:r><w:pict><v:rect style="position:absolute;margin-left:5mm;margin-top:20mm;width:287mm;height:185mm;z-index:-251658240;mso-position-horizontal-relative:page;mso-position-vertical-relative:page" filled="f" strokeweight="1.42pt"/></w:pict></w:r></w:p></w:hdr>"#
+    )
+}
+
+/// Пустой нижний колонтитул (альбомный раздел — без основной надписи).
+pub fn footer_empty() -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:ftr {HDR_NS}>{TAIL}</w:ftr>"#
+    )
+}
+
 /// Нижний колонтитул формы 2 (`first`) или 2а.
 pub fn footer_form(meta: &Metadata, first: bool) -> String {
     let table = if first { form2(meta) } else { form2a(meta) };

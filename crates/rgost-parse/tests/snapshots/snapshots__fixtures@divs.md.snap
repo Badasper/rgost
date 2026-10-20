@@ -20,7 +20,7 @@ input_file: crates/rgost-parse/tests/fixtures/divs.md
     абзац: Незакрытый блок.
 
 диагностики:
-13:1: предупреждение[parse::unknown-div]: неизвестный блок `::: warning`: поддерживаются note и where
+13:1: предупреждение[parse::unknown-div]: неизвестный блок `::: warning`: поддерживаются note, where и landscape
 30:1: предупреждение[parse::stray-div-close]: закрывающее `:::` без открывающего
 32:1: ошибка[parse::unclosed-div]: блок `:::` не закрыт строкой `:::`
 33:1: предупреждение[parse::nested-heading]: заголовок внутри списка или блока `:::` превращён в абзац

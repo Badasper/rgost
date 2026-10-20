@@ -86,7 +86,7 @@ impl TypstRenderer {
         match warned.output {
             Ok(document) => Ok(Rendered {
                 anchors: if options.anchors {
-                    anchors(&document, &TextArea::new(doc, profile))
+                    anchors(&document, &Margins::new(doc, profile))
                 } else {
                     Vec::new()
                 },
@@ -211,30 +211,59 @@ impl Paged for Rendered {
 }
 
 /// Поле набора на листе, пункты: границы подсветки блока.
+#[derive(Clone, Copy)]
 struct TextArea {
     left: f32,
     right: f32,
     bottom: f32,
 }
 
-impl TextArea {
+/// Поля книжного листа, пункты: из них — поле набора любого листа.
+struct Margins {
+    left: f32,
+    right: f32,
+    top: f32,
+    bottom: f32,
+}
+
+impl Margins {
     fn new(doc: &Document<'_>, profile: &Profile) -> Self {
         let pt = |mm: f64| (mm * 72.0 / 25.4) as f32;
-        let page = &profile.page;
         if doc.meta.layout.frame.unwrap_or(true) {
             let (f, t) = (&profile.frame, &profile.text);
             // Снизу — над основной надписью формы 2а (15 мм).
             Self {
                 left: pt(f.left.0 + t.inset_horizontal.0),
-                right: pt(page.width.0 - f.right.0 - t.inset_horizontal.0),
-                bottom: pt(page.height.0 - f.bottom.0 - 15.0 - t.inset_vertical.0),
+                right: pt(f.right.0 + t.inset_horizontal.0),
+                top: pt(f.top.0 + t.inset_vertical.0),
+                bottom: pt(f.bottom.0 + 15.0 + t.inset_vertical.0),
             }
         } else {
             let m = &profile.frameless;
             Self {
                 left: pt(m.left.0),
-                right: pt(page.width.0 - m.right.0),
-                bottom: pt(page.height.0 - m.bottom.0),
+                right: pt(m.right.0),
+                top: pt(m.top.0),
+                bottom: pt(m.bottom.0),
+            }
+        }
+    }
+
+    /// Поле набора листа `width` × `height`. Альбомный лист — книжный,
+    /// повёрнутый по часовой стрелке: его левое поле — нижнее книжного, правое —
+    /// верхнее, нижнее — правое (см. `landscape_margin` в генераторе).
+    fn area(&self, width: f32, height: f32) -> TextArea {
+        if width > height {
+            TextArea {
+                left: self.bottom,
+                right: width - self.top,
+                bottom: height - self.right,
+            }
+        } else {
+            TextArea {
+                left: self.left,
+                right: width - self.right,
+                bottom: height - self.bottom,
             }
         }
     }
@@ -242,7 +271,7 @@ impl TextArea {
 
 /// Положения меток `rgost-src` (см. `codegen::ANCHOR_LABEL`). Метка заголовка
 /// есть и в содержании — по каждому смещению берётся последняя.
-fn anchors(document: &PagedDocument, area: &TextArea) -> Vec<Anchor> {
+fn anchors(document: &PagedDocument, margins: &Margins) -> Vec<Anchor> {
     use typst::foundations::{Label, Selector, Value};
     use typst::introspection::{Introspector, MetadataElem};
     use typst::utils::PicoStr;
@@ -268,10 +297,21 @@ fn anchors(document: &PagedDocument, area: &TextArea) -> Vec<Anchor> {
     }
     // Точка метки — верх строки у абзаца, но базовая линия внутри заголовка;
     // поэтому полоса подгоняется к настоящим строкам и картинкам листа.
-    let ink: Vec<Vec<Ink>> = document
+    // Поле набора — своё у каждого листа: альбомные повёрнуты.
+    let areas: Vec<TextArea> = document
         .pages()
         .iter()
         .map(|page| {
+            let size = page.frame.size();
+            margins.area(size.x.to_pt() as f32, size.y.to_pt() as f32)
+        })
+        .collect();
+    let area_of = |page: usize| areas.get(page - 1).copied().unwrap_or(areas[0]);
+    let ink: Vec<Vec<Ink>> = document
+        .pages()
+        .iter()
+        .zip(&areas)
+        .map(|(page, area)| {
             let mut boxes = Vec::new();
             collect_ink(&page.frame, Transform::identity(), area, &mut boxes);
             boxes
@@ -291,6 +331,7 @@ fn anchors(document: &PagedDocument, area: &TextArea) -> Vec<Anchor> {
     (0..placed.len())
         .map(|i| {
             let (offset, page, top) = placed[i];
+            let area = area_of(page);
             let next = placed
                 .get(i + 1)
                 .filter(|next| next.1 == page && next.2 > top)

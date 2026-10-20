@@ -268,6 +268,24 @@ impl Flow<'_, '_> {
             Block::Code(c) => self.placeholder("блок кода", "шаг N4", c.span),
             // Текст сносок выводится вместе со сносками (шаг N4).
             Block::Footnote(_) => {}
+            Block::PageBreak(_) => {
+                if !self.at_top() {
+                    self.new_page();
+                }
+            }
+            // Альбомных листов движок пока не умеет: содержимое — на книжных
+            // листах, с разрывами страниц вокруг, и замечание об этом.
+            Block::Landscape(c) => {
+                self.diags
+                    .push(unsupported("альбомные листы (::: landscape)", c.span));
+                if !self.at_top() {
+                    self.new_page();
+                }
+                for child in &c.children {
+                    self.block(child, depth, list_depth);
+                }
+                self.new_page();
+            }
         }
     }
 

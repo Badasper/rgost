@@ -146,9 +146,11 @@ impl Numberer {
                         self.blocks(&mut item.blocks, parent);
                     }
                 }
-                Block::Note(c) | Block::Where(c) => self.blocks(&mut c.children, parent),
+                Block::Note(c) | Block::Where(c) | Block::Landscape(c) => {
+                    self.blocks(&mut c.children, parent)
+                }
                 Block::Footnote(f) => self.blocks(&mut f.blocks, parent),
-                Block::Paragraph(_) | Block::Code(_) => {}
+                Block::Paragraph(_) | Block::Code(_) | Block::PageBreak(_) => {}
             }
         }
     }
@@ -270,9 +272,11 @@ pub fn visit_inlines_mut<'src>(blocks: &mut [Block<'src>], f: &mut impl FnMut(&m
                 }
             }
             Block::Figure(fig) => visit_seq(&mut fig.caption, f),
-            Block::Note(c) | Block::Where(c) => visit_inlines_mut(&mut c.children, f),
+            Block::Note(c) | Block::Where(c) | Block::Landscape(c) => {
+                visit_inlines_mut(&mut c.children, f)
+            }
             Block::Footnote(n) => visit_inlines_mut(&mut n.blocks, f),
-            Block::Formula(_) | Block::Code(_) => {}
+            Block::Formula(_) | Block::Code(_) | Block::PageBreak(_) => {}
         }
     }
 }

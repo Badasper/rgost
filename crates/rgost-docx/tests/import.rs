@@ -100,6 +100,11 @@ fn summary(blocks: &[Block<'_>], out: &mut Vec<String>, notes: &mut Vec<String>)
                 out.push("пояснения".into());
                 summary(&c.children, out, notes);
             }
+            Block::Landscape(c) => {
+                out.push("альбомные листы".into());
+                summary(&c.children, out, notes);
+            }
+            Block::PageBreak(_) => out.push("разрыв страницы".into()),
             Block::Code(c) => out.push(format!("код: {}", c.text.trim())),
             Block::Footnote(f) => {
                 let mut text = Vec::new();
@@ -304,4 +309,38 @@ fn foreign_document_becomes_rgost_source() {
 fn not_a_docx_is_an_error() {
     let err = rgost_docx::import(b"plain text").err().unwrap();
     assert!(err.to_string().contains("не zip"), "{err}");
+}
+
+/// Альбомный блок переживает круг через Word: экспорт делает альбомный раздел,
+/// импорт возвращает `::: landscape` вокруг того же содержимого.
+#[test]
+fn landscape_block_survives_docx_round_trip() {
+    let src = "+++\n[document]\ndesignation = \"А.1\"\ntitle = \"Т\"\n[layout]\ntitle_page = false\n+++\n\n# Раздел\n\nСм. таблицу @tbl:w.\n\n::: landscape\nTable: Широкая {#tbl:w}\n\n| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n:::\n\nПосле.\n";
+    let (doc, diags) = parse(src);
+    assert!(diags.is_empty(), "{diags:?}");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let exported = rgost_docx::export(&doc, &Profile::default(), root).unwrap();
+    let imported = rgost_docx::import(&exported.bytes).unwrap();
+    let (back, diags) = parse(&imported.markdown);
+    assert!(diags.is_empty(), "{diags:?}\n{}", imported.markdown);
+    let Block::Section(s) = &back.body[0] else {
+        panic!("{}", imported.markdown)
+    };
+    let land = s
+        .children
+        .iter()
+        .find_map(|b| match b {
+            Block::Landscape(c) => Some(c),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("нет ::: landscape\n{}", imported.markdown));
+    assert!(
+        matches!(land.children.as_slice(), [Block::Table(_)]),
+        "{:?}",
+        land.children
+    );
+    assert!(
+        matches!(s.children.last(), Some(Block::Paragraph(_))),
+        "«После.» — снова на книжном листе"
+    );
 }

@@ -153,30 +153,40 @@
 // Рамка, основная надпись и дополнительные графы на листах начиная с `first`.
 #let frame-layer(p, meta, first) = context {
   let pg = here().page()
-  // Титульный лист — без рамки, но с графами 19–23 (п. 8.9, поле 9).
-  if pg < first {
-    margin-graphs(p, false)
-  }
-  if pg >= first {
-    let f = p.frame
-    place(top + left, dx: f.left, dy: f.top, rect(
-      width: p.page.width - f.left - f.right,
-      height: p.page.height - f.top - f.bottom,
-      stroke: thick,
-    ))
-    let sheet = counter(page).get().first()
-    let stamp = if pg == first {
-      form2(meta, sheet, counter(page).final().first())
-    } else {
-      form2a(meta, sheet)
+  let items = {
+    // Титульный лист — без рамки, но с графами 19–23 (п. 8.9, поле 9).
+    if pg < first {
+      margin-graphs(p, false)
     }
-    place(bottom + right, dx: -f.right, dy: -f.bottom, box(stroke: thick, stamp))
-    margin-graphs(p, pg == first)
-    // Графы 31 и 32 — под рамкой.
-    place(bottom + right, dx: -f.right, dy: -0.8mm, box(width: 185mm, {
-      set text(size: 7pt)
-      grid(columns: (135mm, 50mm), align(right)[Копировал#h(10mm)], align(center)[Формат А4])
-    }))
+    if pg >= first {
+      let f = p.frame
+      place(top + left, dx: f.left, dy: f.top, rect(
+        width: p.page.width - f.left - f.right,
+        height: p.page.height - f.top - f.bottom,
+        stroke: thick,
+      ))
+      let sheet = counter(page).get().first()
+      let stamp = if pg == first {
+        form2(meta, sheet, counter(page).final().first())
+      } else {
+        form2a(meta, sheet)
+      }
+      place(bottom + right, dx: -f.right, dy: -f.bottom, box(stroke: thick, stamp))
+      margin-graphs(p, pg == first)
+      // Графы 31 и 32 — под рамкой.
+      place(bottom + right, dx: -f.right, dy: -0.8mm, box(width: 185mm, {
+        set text(size: 7pt)
+        grid(columns: (135mm, 50mm), align(right)[Копировал#h(10mm)], align(center)[Формат А4])
+      }))
+    }
+  }
+  if page.flipped {
+    // Альбомный лист — это книжный, повёрнутый для чтения по часовой стрелке:
+    // рамка и основная надпись те же, поле подшивки сверху, надпись слева внизу.
+    place(top + left, dx: p.page.height, rotate(90deg, origin: top + left,
+      box(width: p.page.width, height: p.page.height, items)))
+  } else {
+    items
   }
 }
 
@@ -311,6 +321,10 @@
   }
   body
 }
+
+// Альбомные листы (п. 6.8.6): страница повёрнута, поля — от повёрнутой рамки
+// (их считает генератор). Рамку и надпись поворачивает `frame-layer`.
+#let landscape(margin: auto, body) = page(flipped: true, margin: margin, body)
 
 // Раздел, подраздел, пункт. `body` уже содержит номер.
 #let section(level: 1, new-page: false, body) = {

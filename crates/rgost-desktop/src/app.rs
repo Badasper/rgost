@@ -23,7 +23,13 @@ enum Format {
     Inline(rgost::format::Inline),
     Heading(u8),
     List(rgost::format::ListKind),
-    Shift { deeper: bool },
+    Shift {
+        deeper: bool,
+    },
+    /// Разрыв страницы `\\newpage`.
+    PageBreak,
+    /// Выделенное — на альбомные листы (`::: landscape`).
+    Landscape,
 }
 
 /// Действие в окне проблем: номер замечания в отчёте.
@@ -516,6 +522,8 @@ impl App {
             Format::Inline(style) => format::toggle_inline(text, selection, style),
             Format::Heading(level) => format::set_heading(text, selection, level),
             Format::List(kind) => format::toggle_list(text, selection, kind),
+            Format::PageBreak => format::insert_page_break(text, selection),
+            Format::Landscape => format::wrap_landscape(text, selection),
             Format::Shift { deeper } => match format::shift_list(text, selection, deeper) {
                 Ok(edited) => edited,
                 Err(why) => {
@@ -615,6 +623,23 @@ impl App {
                     .clicked()
                 {
                     action = Some(Format::Shift { deeper: true });
+                }
+                ui.separator();
+                if ui
+                    .button("Разрыв страницы")
+                    .on_hover_text("\\newpage: дальше — с нового листа")
+                    .clicked()
+                {
+                    action = Some(Format::PageBreak);
+                }
+                if ui
+                    .button("Альбомный лист")
+                    .on_hover_text(
+                        "::: landscape — выделенное на листах вдоль длинной стороны (п. 6.8.6)",
+                    )
+                    .clicked()
+                {
+                    action = Some(Format::Landscape);
                 }
             });
         });

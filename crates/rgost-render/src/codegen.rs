@@ -58,6 +58,7 @@ pub fn generate(
         started: false,
         span: Span::default(),
         anchors,
+        landscape_margin: landscape_margin(profile, doc.meta.layout.frame.unwrap_or(true)),
     };
 
     let layout = &doc.meta.layout;
@@ -89,6 +90,28 @@ struct Gen<'a, 'src> {
     span: Span,
     /// Ставить ли метки `<rgost-src>` перед блоками (FR-28).
     anchors: bool,
+    /// Поля альбомного листа — словарь Typst.
+    landscape_margin: String,
+}
+
+/// Поля альбомного листа: книжный лист, повёрнутый по часовой стрелке, — его
+/// левое поле (подшивка) становится верхним, нижнее (основная надпись формы 2а)
+/// — левым, верхнее — правым, правое — нижним.
+fn landscape_margin(p: &Profile, frame: bool) -> String {
+    let (left, right, top, bottom) = if frame {
+        let (f, t) = (&p.frame, &p.text);
+        (
+            f.left.0 + t.inset_horizontal.0,
+            f.right.0 + t.inset_horizontal.0,
+            f.top.0 + t.inset_vertical.0,
+            // форма 2а — 15 мм, как у книжных листов (см. `gost` в шаблоне)
+            f.bottom.0 + 15.0 + t.inset_vertical.0,
+        )
+    } else {
+        let m = &p.frameless;
+        (m.left.0, m.right.0, m.top.0, m.bottom.0)
+    };
+    format!("(top: {left}mm, right: {top}mm, bottom: {right}mm, left: {bottom}mm)")
 }
 
 impl<'a, 'src> Gen<'a, 'src> {
@@ -212,6 +235,12 @@ impl<'a, 'src> Gen<'a, 'src> {
             }
             // Текст сноски выводится там, где на неё ссылаются.
             Block::Footnote(_) => {}
+            Block::PageBreak(_) => self.out.push_str("#pagebreak(weak: true)\n"),
+            Block::Landscape(c) => {
+                let _ = writeln!(self.out, "#landscape(margin: {})[", self.landscape_margin);
+                self.blocks(&c.children, depth + 1);
+                self.out.push_str("]\n");
+            }
         }
     }
 
@@ -419,7 +448,9 @@ fn collect_footnotes<'a, 'src>(
                 out.insert(f.name.as_ref(), f.blocks.as_slice());
             }
             Block::Section(s) => collect_footnotes(&s.children, out),
-            Block::Note(c) | Block::Where(c) => collect_footnotes(&c.children, out),
+            Block::Note(c) | Block::Where(c) | Block::Landscape(c) => {
+                collect_footnotes(&c.children, out)
+            }
             Block::List(l) => {
                 for item in &l.items {
                     collect_footnotes(&item.blocks, out);

@@ -28,6 +28,13 @@ pub struct Media {
     pub bytes: Vec<u8>,
 }
 
+/// Маркеры границ альбомного блока в `Body::xml`: сборка пакета заменяет их
+/// абзацами со свойствами раздела (`lib.rs`). Управляющих символов в тексте
+/// XML не бывает — маркер не спутать с содержимым.
+pub const LANDSCAPE_START: &str = "\u{1}rgost-landscape-start\u{1}";
+/// Конец альбомного блока.
+pub const LANDSCAPE_END: &str = "\u{1}rgost-landscape-end\u{1}";
+
 /// Результат перевода тела.
 pub struct Body {
     /// Абзацы и таблицы тела (без `w:sectPr` последнего раздела).
@@ -38,6 +45,8 @@ pub struct Body {
     pub media: Vec<Media>,
     /// Предупреждения: что не перенеслось.
     pub diagnostics: Vec<Diagnostic>,
+    /// Есть альбомные блоки — нужны колонтитулы альбомного раздела.
+    pub landscape: bool,
 }
 
 /// Переводит тело документа.
@@ -54,6 +63,9 @@ pub fn body(doc: &Document<'_>, profile: &Profile, root: &Path) -> Body {
         diags: Vec::new(),
         started: false,
         span: Span::default(),
+        in_landscape: false,
+        landscape: false,
+        frame: doc.meta.layout.frame.unwrap_or(true),
     };
     b.blocks(&doc.body, 1, 0);
     Body {
@@ -61,6 +73,7 @@ pub fn body(doc: &Document<'_>, profile: &Profile, root: &Path) -> Body {
         footnotes: b.footnotes,
         media: b.media,
         diagnostics: b.diags,
+        landscape: b.landscape,
     }
 }
 
@@ -74,6 +87,12 @@ struct Builder<'a, 'src> {
     diags: Vec<Diagnostic>,
     started: bool,
     span: Span,
+    /// Сейчас выводится альбомный блок: ширина набора — от альбомного листа.
+    in_landscape: bool,
+    /// Альбомные блоки были.
+    landscape: bool,
+    /// С рамкой и основной надписью.
+    frame: bool,
 }
 
 fn collect_footnotes<'a, 'src>(
@@ -86,7 +105,9 @@ fn collect_footnotes<'a, 'src>(
                 out.insert(f.name.as_ref(), f.blocks.as_slice());
             }
             Block::Section(s) => collect_footnotes(&s.children, out),
-            Block::Note(c) | Block::Where(c) => collect_footnotes(&c.children, out),
+            Block::Note(c) | Block::Where(c) | Block::Landscape(c) => {
+                collect_footnotes(&c.children, out)
+            }
             Block::List(l) => {
                 for item in &l.items {
                     collect_footnotes(&item.blocks, out);
@@ -157,6 +178,10 @@ impl<'a, 'src> Builder<'a, 'src> {
                 }
             }
             Block::Footnote(_) => {} // текст — в footnotes.xml по месту ссылки
+            Block::PageBreak(_) => self
+                .out
+                .push_str(r#"<w:p><w:pPr><w:pStyle w:val="NoIndent"/></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>"#),
+            Block::Landscape(c) => self.landscape(c, depth, list_depth),
         }
     }
 
@@ -324,7 +349,7 @@ impl<'a, 'src> Builder<'a, 'src> {
             .len()
             .max(t.rows.iter().map(Vec::len).max().unwrap_or(0))
             .max(1);
-        let full = text_width_twips(self.profile);
+        let full = self.text_width();
         let col = full / columns as i64;
         let thin = border_eighths(0.25);
         let mut x = format!(
@@ -398,7 +423,7 @@ impl<'a, 'src> Builder<'a, 'src> {
                 let rel_id = format!("rIdImg{index}");
                 // Ширина — из атрибута `width` или 75 % набора, как в PDF; высота —
                 // по пропорциям, но не выше листа (230 мм — поле набора без подписи).
-                let text_mm = text_width_twips(self.profile) as f64 * 25.4 / 1440.0;
+                let text_mm = self.text_width() as f64 * 25.4 / 1440.0;
                 let mut width_mm = f
                     .width
                     .map_or(text_mm * 0.75, |w| w.mm(text_mm))
@@ -442,6 +467,32 @@ impl<'a, 'src> Builder<'a, 'src> {
             run(f.tex.trim(), false, true),
             run(&number, false, false)
         ));
+    }
+
+    /// Ширина набора, твипы: у альбомного листа — между повёрнутыми полями.
+    fn text_width(&self) -> i64 {
+        if !self.in_landscape {
+            return text_width_twips(self.profile);
+        }
+        // Альбомный лист шириной в высоту книжного: слева — нижнее поле книжного
+        // (основная надпись), справа — верхнее.
+        let (_, _, top, bottom) = crate::portrait_margins(self.profile, self.frame);
+        crate::xml::tw(self.profile.page.height.0 - top - bottom)
+    }
+
+    /// Альбомные листы — отдельный раздел Word с альбомной ориентацией; границы
+    /// раздела ставит сборка пакета по маркерам.
+    fn landscape(&mut self, c: &'a Container<'src>, depth: u8, list_depth: usize) {
+        if !self.landscape {
+            self.span = c.span;
+            self.warn("в .docx у альбомных листов рамка без основной надписи: таблицу колонтитула Word не поворачивает");
+        }
+        self.landscape = true;
+        self.out.push_str(LANDSCAPE_START);
+        let saved = std::mem::replace(&mut self.in_landscape, true);
+        self.blocks(&c.children, depth, list_depth);
+        self.in_landscape = saved;
+        self.out.push_str(LANDSCAPE_END);
     }
 
     fn note(&mut self, c: &'a Container<'src>) {

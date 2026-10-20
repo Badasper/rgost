@@ -155,6 +155,11 @@ fn dump_block(block: &Block<'_>, depth: usize, out: &mut String) {
             line(out, depth, &format!("сноска [^{}]", f.name));
             dump_blocks(&f.blocks, depth + 1, out);
         }
+        Block::Landscape(c) => {
+            line(out, depth, "альбомные листы");
+            dump_blocks(&c.children, depth + 1, out);
+        }
+        Block::PageBreak(_) => line(out, depth, "разрыв страницы"),
     }
 }
 

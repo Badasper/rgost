@@ -31,7 +31,7 @@ fn lists<'a, 'src>(blocks: &'a [Block<'src>], out: &mut Vec<Found<'a, 'src>>) {
                 }
             }
             Block::Section(s) => lists(&s.children, out),
-            Block::Note(c) | Block::Where(c) => lists(&c.children, out),
+            Block::Note(c) | Block::Where(c) | Block::Landscape(c) => lists(&c.children, out),
             Block::Footnote(f) => lists(&f.blocks, out),
             _ => {}
         }

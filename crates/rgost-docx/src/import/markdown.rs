@@ -64,6 +64,10 @@ enum Block {
     Where(Vec<String>),
     Code(Vec<String>),
     FootnoteDef(usize, String),
+    /// Начало альбомного раздела Word — `::: landscape`.
+    LandscapeStart,
+    /// Конец альбомного раздела.
+    LandscapeEnd,
 }
 
 macro_rules! re {
@@ -193,8 +197,26 @@ pub fn convert(pkg: &Package, notes: &mut Notes) -> Converted {
         pending_footnotes: Vec::new(),
         skip_table: false,
         toc_done: false,
+        orient: Vec::new(),
+        in_landscape: false,
     };
+    // Ориентация каждого элемента — по разделу Word, в который он входит:
+    // свойства раздела стоят в его последнем абзаце (у последнего — в теле).
+    let mut orient = vec![pkg.last_landscape; pkg.body.len()];
+    let mut from = 0;
+    for (i, item) in pkg.body.iter().enumerate() {
+        if let Item::Para(p) = item
+            && p.section_end
+        {
+            orient[from..=i].fill(p.landscape);
+            from = i + 1;
+        }
+    }
+    c.orient = orient[start..].to_vec();
     c.items(&pkg.body[start..]);
+    if c.in_landscape {
+        c.push(Block::LandscapeEnd);
+    }
     c.flush_footnotes();
     let blocks = std::mem::take(&mut c.blocks);
     let images = std::mem::take(&mut c.images);
@@ -256,6 +278,10 @@ struct Converter<'p, 'n> {
     /// Следующая таблица — бланк листа регистрации, её строит rgost.
     skip_table: bool,
     toc_done: bool,
+    /// Альбомный ли раздел Word у каждого элемента тела (с начала содержания).
+    orient: Vec<bool>,
+    /// Сейчас идёт `::: landscape`.
+    in_landscape: bool,
 }
 
 impl Converter<'_, '_> {
@@ -275,6 +301,16 @@ impl Converter<'_, '_> {
     fn items(&mut self, items: &[Item]) {
         let mut i = 0;
         while i < items.len() {
+            // Граница альбомного раздела Word — граница `::: landscape`.
+            let landscape = self.orient.get(i).copied().unwrap_or(false);
+            if landscape != self.in_landscape {
+                self.in_landscape = landscape;
+                self.push(if landscape {
+                    Block::LandscapeStart
+                } else {
+                    Block::LandscapeEnd
+                });
+            }
             match &items[i] {
                 Item::Table(t) => {
                     self.table(t, None);
@@ -1473,6 +1509,8 @@ fn render(mut blocks: Vec<Block>, meta: &Meta, notes: &mut Notes) -> String {
             Block::Where(ts) => out.push_str(&format!("::: where\n{}\n:::\n", ts.join("\n\n"))),
             Block::Code(lines) => out.push_str(&format!("```\n{}\n```\n", lines.join("\n"))),
             Block::FootnoteDef(n, t) => out.push_str(&format!("[^{n}]: {t}\n")),
+            Block::LandscapeStart => out.push_str("::: landscape\n"),
+            Block::LandscapeEnd => out.push_str(":::\n"),
         }
     }
     if untitled_figures > 0 {

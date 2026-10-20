@@ -321,6 +321,51 @@ pub fn heading_at(text: &str, cursor: usize) -> u8 {
     }
 }
 
+/// Вставляет разрыв страницы `\\newpage` отдельным абзацем на место курсора.
+pub fn insert_page_break(text: &str, selection: (usize, usize)) -> Edited {
+    let (at, _) = ordered(selection);
+    let (text, cursor) = crate::insert_block(text, at, "\\newpage");
+    Edited {
+        text,
+        selection: (cursor, cursor),
+    }
+}
+
+/// Помещает строки выделения на альбомные листы: `::: landscape` … `:::`
+/// отдельными абзацами вокруг. Без выделения — пустой блок с курсором внутри.
+pub fn wrap_landscape(text: &str, selection: (usize, usize)) -> Edited {
+    let (start, end) = ordered(selection);
+    if start == end {
+        let (text, cursor) = crate::insert_block(text, start, "::: landscape\n\n:::");
+        // Курсор — на пустой строке внутри блока.
+        let inside = cursor - chars(":::") - 1;
+        return Edited {
+            text,
+            selection: (inside, inside),
+        };
+    }
+    let (first, last) = line_span(text, selection);
+    let inner = &text[first..last];
+    let before = &text[..first];
+    let after = &text[last..];
+    let lead = if before.is_empty() || before.ends_with("\n\n") {
+        ""
+    } else {
+        "\n"
+    };
+    let trail = if after.starts_with("\n\n") || after.is_empty() {
+        ""
+    } else {
+        "\n"
+    };
+    let wrapped = format!("{lead}::: landscape\n{inner}\n:::{trail}");
+    let s = chars(before) + chars(lead) + chars("::: landscape\n");
+    Edited {
+        text: format!("{before}{wrapped}{after}"),
+        selection: (s, s + chars(inner)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -420,6 +465,35 @@ mod tests {
         assert_eq!(h1.text, "Текст\n# Состав данных\nещё");
         let plain = set_heading(&h1.text, sel(&h1.text, "Состав"), 0);
         assert_eq!(plain.text, "Текст\nСостав данных\nещё");
+    }
+
+    #[test]
+    fn page_break_is_own_paragraph() {
+        let text = "Первый абзац.\nВторой абзац.";
+        let at = text.find("\nВторой").unwrap();
+        let edited = insert_page_break(
+            text,
+            (text[..at].chars().count(), text[..at].chars().count()),
+        );
+        assert_eq!(edited.text, "Первый абзац.\n\n\\newpage\n\nВторой абзац.");
+    }
+
+    #[test]
+    fn landscape_wraps_selected_lines() {
+        let text = "Текст:\n\nTable: Т\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nДальше.";
+        let table = sel(text, "Table: Т\n\n| a | b |\n|---|---|\n| 1 | 2 |");
+        let edited = wrap_landscape(text, table);
+        assert_eq!(
+            edited.text,
+            "Текст:\n\n::: landscape\nTable: Т\n\n| a | b |\n|---|---|\n| 1 | 2 |\n:::\n\nДальше."
+        );
+        let empty = wrap_landscape("Абзац.", (6, 6));
+        assert_eq!(empty.text, "Абзац.\n\n::: landscape\n\n:::\n");
+        let (c, _) = empty.selection;
+        assert_eq!(
+            empty.text.chars().skip(c).take(4).collect::<String>(),
+            "\n:::"
+        );
     }
 
     #[test]
