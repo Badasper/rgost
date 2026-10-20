@@ -43,7 +43,11 @@ const HEADINGS: [(u8, &str); 4] = [
 ];
 
 /// Пауза ввода перед пересборкой.
-const DEBOUNCE: Duration = Duration::from_millis(300);
+const DEBOUNCE: Duration = Duration::from_millis(120);
+
+/// Пауза ввода перед проверкой правилами: проверка без вёрстки занимает
+/// миллисекунды, поэтому подчёркивания обновляются почти сразу.
+const CHECK_DEBOUNCE: Duration = Duration::from_millis(60);
 
 const TEXT_ID: &str = "rgost-source";
 
@@ -56,6 +60,14 @@ pub struct App {
     revision: u64,
     /// Когда была последняя правка, ещё не отправленная на вёрстку.
     pending_since: Option<Instant>,
+    /// Когда была последняя правка, ещё не отправленная на проверку.
+    check_since: Option<Instant>,
+    /// Счётчик правок текста: номер правки у проверок и отчётов.
+    edits: u64,
+    /// Номер правки, текст которой ушёл на последнюю вёрстку.
+    layout_edits: u64,
+    /// Номер правки, для которой получен показанный отчёт.
+    report_edits: u64,
     report: Option<CheckReport>,
     pages: Vec<Option<TextureHandle>>,
     /// Для какой ревизии нарисована страница (по индексу): 0 — ещё нет.
@@ -86,6 +98,15 @@ pub struct App {
     scroll_to_focus: bool,
     /// Окно проблем открыто.
     problems_open: bool,
+    /// Прокрутка исходника в прошлом кадре — заметить прокрутку колесом.
+    source_offset: f32,
+    /// Прокрутить страницы к блоку (вслед за прокруткой исходника).
+    sync_pages: Option<Anchor>,
+    /// До этого момента прокрутка исходника — от перехода или курсора, а не
+    /// от пользователя: страницы за ней не едут.
+    sync_quiet_until: Option<Instant>,
+    /// Отладка: прокрутить исходник к строке (как колесом, без курсора).
+    pending_scroll_line: Option<usize>,
     /// Замечание под правым щелчком — для контекстного меню.
     menu_problem: Option<usize>,
     /// Отладка: «щёлкнуть» по N-й проблеме (с 1), когда придёт вёрстка.
@@ -108,6 +129,10 @@ impl App {
             worker,
             revision: 0,
             pending_since: None,
+            check_since: None,
+            edits: 0,
+            layout_edits: 0,
+            report_edits: 0,
             report: None,
             pages: Vec::new(),
             page_shown: Vec::new(),
@@ -125,6 +150,10 @@ impl App {
             focus: None,
             scroll_to_focus: false,
             problems_open: true,
+            source_offset: 0.0,
+            sync_pages: None,
+            sync_quiet_until: None,
+            pending_scroll_line: None,
             menu_problem: None,
             pending_problem: None,
             ask_on_close: false,
@@ -142,6 +171,9 @@ impl App {
             .ok()
             .and_then(|n| n.parse().ok())
             .map(|line| line_char_range(&app.doc.text, line));
+        app.pending_scroll_line = std::env::var("RGOST_DESKTOP_SCROLL")
+            .ok()
+            .and_then(|n| n.parse().ok());
         app.pending_problem = std::env::var("RGOST_DESKTOP_PROBLEM")
             .ok()
             .and_then(|n| n.parse::<usize>().ok())
@@ -169,6 +201,8 @@ impl App {
                 self.report = None;
                 self.conflict = None;
                 self.watch(path);
+                self.edits += 1;
+                self.submit_check();
                 self.submit();
             }
             Err(err) => self.error = Some(format!("не удалось открыть {}: {err}", path.display())),
@@ -206,11 +240,33 @@ impl App {
         };
         self.revision += 1;
         self.pending_since = None;
+        self.layout_edits = self.edits;
         self.worker.submit(Job {
             revision: self.revision,
             path,
             text: self.doc.text.clone(),
         });
+    }
+
+    /// Проверка правилами без вёрстки (быстрый отклик подчёркиваний).
+    fn submit_check(&mut self) {
+        let Some(path) = self.doc.path.clone() else {
+            return;
+        };
+        self.check_since = None;
+        self.worker.submit_check(Job {
+            revision: self.edits,
+            path,
+            text: self.doc.text.clone(),
+        });
+    }
+
+    /// Текст изменился: проверить почти сразу, сверстать после паузы ввода.
+    fn edited(&mut self) {
+        self.edits += 1;
+        let now = Instant::now();
+        self.pending_since = Some(now);
+        self.check_since = Some(now);
     }
 
     fn save(&mut self) {
@@ -233,6 +289,12 @@ impl App {
     fn poll(&mut self, ctx: &egui::Context) {
         while let Ok(event) = self.worker.events.try_recv() {
             match event {
+                Event::Checked { revision, report } => {
+                    if revision >= self.report_edits {
+                        self.report = Some(report);
+                        self.report_edits = revision;
+                    }
+                }
                 Event::Laid {
                     revision,
                     pages,
@@ -261,7 +323,12 @@ impl App {
                         self.scroll_to_focus = true;
                     }
                     self.status = format!("{pages} стр. · {elapsed_ms} мс");
-                    self.report = Some(report);
+                    // Отчёт вёрстки (с замечаниями вёрстки) — если он не старше
+                    // уже показанного отчёта быстрой проверки.
+                    if self.layout_edits >= self.report_edits {
+                        self.report = Some(report);
+                        self.report_edits = self.layout_edits;
+                    }
                     self.failed = None;
                 }
                 Event::Page {
@@ -306,10 +373,23 @@ impl App {
             {
                 match self.doc.disk_changed(disk) {
                     DiskChange::Same => {}
-                    DiskChange::Replaced => self.submit(),
+                    DiskChange::Replaced => {
+                        self.edits += 1;
+                        self.submit_check();
+                        self.submit();
+                    }
                     DiskChange::Conflict(disk) => self.conflict = Some(disk),
                 }
             }
+        }
+        if self
+            .check_since
+            .is_some_and(|t| t.elapsed() >= CHECK_DEBOUNCE)
+        {
+            self.submit_check();
+        }
+        if let Some(t) = self.check_since {
+            ctx.request_repaint_after(CHECK_DEBOUNCE.saturating_sub(t.elapsed()));
         }
         if self.pending_since.is_some_and(|t| t.elapsed() >= DEBOUNCE) {
             self.submit();
@@ -357,7 +437,7 @@ impl App {
                 egui::text::CCursor::new(cursor),
             )));
         state.store(ctx, id);
-        self.pending_since = Some(Instant::now());
+        self.edited();
         self.error = None;
     }
 
@@ -432,7 +512,7 @@ impl App {
         self.error = None;
         if edited.text != self.doc.text {
             self.doc.text = edited.text;
-            self.pending_since = Some(Instant::now());
+            self.edited();
         }
         self.goto = Some(edited.selection);
     }
@@ -613,6 +693,8 @@ impl App {
                 if ui.button("Взять с диска").clicked() {
                     if let Some(disk) = self.conflict.take() {
                         self.doc.take_disk(disk);
+                        self.edits += 1;
+                        self.submit_check();
                         self.submit();
                     }
                 }
@@ -677,14 +759,14 @@ impl App {
                     return;
                 };
                 self.doc.text = rgost::allow::allow_here(&self.doc.text, d.span.start, d.code);
-                self.pending_since = Some(Instant::now());
+                self.edited();
             }
             Problem::MuteAll(i) => {
                 let Some(d) = report.diagnostics.get(i) else {
                     return;
                 };
                 self.doc.text = rgost::allow::allow_everywhere(&self.doc.text, d.code);
-                self.pending_since = Some(Instant::now());
+                self.edited();
             }
         }
     }
@@ -727,7 +809,9 @@ impl App {
             }
         }
         // Номера строк и текст в одной прокрутке — всегда на одной высоте.
-        egui::ScrollArea::both()
+        let cursor_before = self.cursor;
+        let mut top_byte = None;
+        let area = egui::ScrollArea::both()
             .id_salt("source")
             .auto_shrink(false)
             .show(ui, |ui| {
@@ -875,7 +959,7 @@ impl App {
                         starts_line = row.ends_with_newline;
                     }
                     if output.response.changed() {
-                        self.pending_since = Some(Instant::now());
+                        self.edited();
                     }
                     // Выделение поставлено программно — показать его в прокрутке.
                     if let Some(at) = self.reveal.take() {
@@ -894,8 +978,39 @@ impl App {
                             self.follow_cursor();
                         }
                     }
+                    // Отладка: прокрутка к строке, как колесом (курсор на месте).
+                    // Ждём вёрстку: без положений блоков страницам некуда ехать.
+                    if !self.anchors.is_empty()
+                        && let Some(line) = self.pending_scroll_line.take()
+                    {
+                        let (start, _) = line_char_range(&self.doc.text, line);
+                        let rect = output
+                            .galley
+                            .pos_from_cursor(egui::text::CCursor::new(start))
+                            .translate(output.galley_pos.to_vec2());
+                        ui.scroll_to_rect(rect, Some(egui::Align::Min));
+                    }
+                    // Верхняя видимая строка исходника — для прокрутки страниц вслед.
+                    let top = (ui.clip_rect().top() - output.galley_pos.y).max(0.0);
+                    let at = output.galley.cursor_from_pos(egui::vec2(0.0, top));
+                    top_byte = Some(char_to_byte(&self.doc.text, at.index.0));
                 });
             });
+        // Исходник прокрутили (колесом, полосой), а курсор не двигали: страницы
+        // едут к блоку верхней видимой строки — без подсветки, просто показать.
+        let offset = area.state.clamped_offset().y;
+        let scrolled = (offset - self.source_offset).abs() > 0.5;
+        self.source_offset = offset;
+        if self.cursor != cursor_before || self.scroll_to_focus || self.reveal.is_some() {
+            self.sync_quiet_until = Some(Instant::now() + Duration::from_millis(250));
+        }
+        let quiet = self.sync_quiet_until.is_some_and(|t| Instant::now() < t);
+        if scrolled
+            && !quiet
+            && let Some(byte) = top_byte
+        {
+            self.sync_pages = rgost::anchor_at(&self.anchors, byte).copied();
+        }
     }
 
     /// Курсор переехал: подсветить его блок; если блок другой — прокрутить к нему.
@@ -926,6 +1041,7 @@ impl App {
     fn pages(&mut self, ui: &mut egui::Ui) {
         let focus = self.focus;
         let mut scroll = std::mem::take(&mut self.scroll_to_focus);
+        let mut sync = self.sync_pages.take();
         let mut clicked = None;
         // Какие страницы видны в этом кадре: только их и просим у потока вёрстки,
         // и только их текстуры держим в памяти.
@@ -969,6 +1085,17 @@ impl App {
                                 rect
                             }
                         };
+                        // Прокрутка вслед за исходником: верх блока — к верху панели.
+                        if let Some(anchor) = sync.filter(|a| a.page == i + 1) {
+                            let scale = rect.width() / page_pt;
+                            let y = rect.top() + anchor.top * scale;
+                            let target = egui::Rect::from_min_max(
+                                egui::pos2(rect.left(), y - 12.0),
+                                egui::pos2(rect.right(), y),
+                            );
+                            ui.scroll_to_rect(target, Some(egui::Align::Min));
+                            sync = None;
+                        }
                         if let Some(anchor) = focus.filter(|a| a.page == i + 1) {
                             let scale = rect.width() / page_pt;
                             let (x0, y0, x1, y1) =

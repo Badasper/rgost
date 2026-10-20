@@ -85,7 +85,20 @@ fn main() {
     let mut png = Vec::new();
     let mut pages_count = 0;
 
-    for _ in 0..runs.max(1) {
+    // RGOST_STAGES_EDIT=1 — как в редакторе: на каждом прогоне в середину
+    // документа вписывается символ, и кэш comemo попадает лишь частично.
+    let editing = std::env::var("RGOST_STAGES_EDIT").as_deref() == Ok("1");
+    let middle = src
+        .char_indices()
+        .map(|(i, _)| i)
+        .find(|&i| i >= src.len() / 2 && src[i..].starts_with(". "))
+        .unwrap_or(src.len());
+    for run in 0..runs.max(1) {
+        let src = if editing {
+            format!("{} правка{run}{}", &src[..middle], &src[middle..])
+        } else {
+            src.clone()
+        };
         let t = Instant::now();
         let parsed = rgost_parse::parse(&src);
         parse.push(ms(t));
@@ -135,5 +148,8 @@ fn main() {
     report("вёрстка (compile + метки)", &mut render);
     report("PDF", &mut pdf);
     report("PNG стр. 1 @110 ppi", &mut png);
+    if editing {
+        println!("  с правкой текста на каждом прогоне (RGOST_STAGES_EDIT=1)");
+    }
     println!("  первый прогон холодный, дальше — попадания в кэш comemo");
 }

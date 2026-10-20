@@ -42,3 +42,12 @@ missing_docs = "warn"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+
+# Зависимости (Typst, растеризатор, PNG) оптимизируются и в отладочной сборке:
+# иначе `cargo run` редактора верстает документ на 60 страниц ~4 с вместо ~0,3 с.
+# Свой код остаётся отладочным — быстрая пересборка и отладчик.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev]
+opt-level = 1
