@@ -60,6 +60,8 @@ pub enum Event {
         report: CheckReport,
         /// Где на страницах блоки исходника.
         anchors: Vec<Anchor>,
+        /// Размеры страниц, пункты: альбомные листы шире, чем выше.
+        sizes: Vec<(f32, f32)>,
         /// Время вёрстки, мс.
         elapsed_ms: u128,
     },
@@ -187,6 +189,10 @@ fn run(
                     anchors: current
                         .as_ref()
                         .map(|(_, paged)| paged.anchors().to_vec())
+                        .unwrap_or_default(),
+                    sizes: current
+                        .as_ref()
+                        .map(|(_, paged)| (1..=pages).map(|p| paged.page_size(p)).collect())
                         .unwrap_or_default(),
                     elapsed_ms: started.elapsed().as_millis(),
                 });

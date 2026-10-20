@@ -17,6 +17,11 @@ pub fn run(path: Option<PathBuf>, engine: rgost::Engine) -> Result<(), eframe::E
             .with_title("rgost")
             .with_inner_size([1400.0, 900.0])
             .with_min_inner_size([700.0, 400.0]),
+        // С возвратом из цикла событий (по умолчанию) winit крутит NSApp ещё
+        // после уничтожения окна, и на macOS AppKit падает (SIGILL), снимая
+        // наблюдателей Touch Bar с окна, которого уже нет. Окно — последнее,
+        // что делает `rgost desktop`, так что процессу проще завершиться вместе с ним.
+        run_and_return: false,
         ..Default::default()
     };
     eframe::run_native(

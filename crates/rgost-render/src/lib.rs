@@ -146,6 +146,19 @@ impl Paged for Rendered {
         self.document.pages().len()
     }
 
+    fn page_size(&self, page: usize) -> (f32, f32) {
+        match page
+            .checked_sub(1)
+            .and_then(|i| self.document.pages().get(i))
+        {
+            Some(p) => {
+                let size = p.frame.size();
+                (size.x.to_pt() as f32, size.y.to_pt() as f32)
+            }
+            None => (595.28, 841.89),
+        }
+    }
+
     fn pdf(&self, pdf_a: Option<PdfA>) -> Result<Vec<u8>, RenderError> {
         let standards = match pdf_a {
             None => typst_pdf::PdfStandards::default(),

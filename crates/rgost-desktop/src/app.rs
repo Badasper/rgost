@@ -15,7 +15,7 @@ use rgost::{Anchor, CheckReport, Engine, Severity};
 use crate::model::{
     DiskChange, Doc, anchor_rect, block_chars, byte_to_char, char_to_byte, line_char_range,
 };
-use crate::worker::{Event, Job, PPI, Worker};
+use crate::worker::{Event, Job, Worker};
 
 /// Кнопка панели форматирования.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,6 +104,8 @@ pub struct App {
     scroll_to_focus: bool,
     /// Окно проблем открыто.
     problems_open: bool,
+    /// Размеры страниц в пунктах (из вёрстки).
+    page_sizes: Vec<(f32, f32)>,
     /// Прокрутка исходника в прошлом кадре — заметить прокрутку колесом.
     source_offset: f32,
     /// Прокрутить страницы к блоку (вслед за прокруткой исходника).
@@ -164,6 +166,7 @@ impl App {
             focus: None,
             scroll_to_focus: false,
             problems_open: true,
+            page_sizes: Vec::new(),
             source_offset: 0.0,
             sync_pages: None,
             sync_quiet_until: None,
@@ -321,8 +324,10 @@ impl App {
                     pages,
                     report,
                     anchors,
+                    sizes,
                     elapsed_ms,
                 } if revision == self.revision => {
+                    self.page_sizes = sizes;
                     self.pages.resize_with(pages, || None);
                     self.page_shown.resize_with(pages, || None);
                     self.page_requested.resize_with(pages, || None);
@@ -1114,16 +1119,17 @@ impl App {
                     let width = ui.available_width() * self.zoom;
                     let page_count = self.pages.len();
                     for (i, page) in self.pages.iter().enumerate() {
-                        let size = egui::vec2(width, width * 297.0 / 210.0);
+                        // Пропорции — свои у каждого листа: альбомный шире, чем выше.
+                        let (page_w, page_h) =
+                            self.page_sizes.get(i).copied().unwrap_or((595.28, 841.89));
+                        let size = egui::vec2(width, width * page_h / page_w);
                         // Страницу не видно — не просим её у потока вёрстки:
                         // растры всех страниц на каждую правку слишком дороги.
                         if ui.is_rect_visible(egui::Rect::from_min_size(ui.cursor().min, size)) {
                             visible.push(i + 1);
                         }
                         // Ширина листа в пунктах — по картинке; пока её нет — A4.
-                        let page_pt = page
-                            .as_ref()
-                            .map_or(595.28, |t| t.size()[0] as f32 * 72.0 / PPI);
+                        let page_pt = page_w;
                         let rect = match page {
                             Some(texture) => {
                                 let image = egui::Image::from_texture((texture.id(), size))

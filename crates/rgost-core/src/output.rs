@@ -95,6 +95,13 @@ pub trait Paged: Send + Sync {
     /// Число страниц.
     fn page_count(&self) -> usize;
 
+    /// Размер страницы `page` (с 1) в пунктах: ширина и высота. Альбомный лист
+    /// шире, чем выше. По умолчанию — A4 книжный.
+    fn page_size(&self, page: usize) -> (f32, f32) {
+        let _ = page;
+        (595.28, 841.89)
+    }
+
     /// PDF; `pdf_a` — уровень PDF/A, если нужен архивный формат.
     fn pdf(&self, pdf_a: Option<PdfA>) -> Result<Vec<u8>, RenderError>;
 

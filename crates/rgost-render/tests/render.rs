@@ -228,6 +228,14 @@ fn landscape_pages_and_page_break() {
         "{sizes:?}"
     );
     assert!(sizes[2].0 > sizes[2].1, "третий лист альбомный: {sizes:?}");
+    // Размер листа в пунктах — по нему редактор строит прямоугольник страницы.
+    let (w, h) = rendered.page_size(3);
+    assert!(
+        (w - 841.89).abs() < 1.0 && (h - 595.28).abs() < 1.0,
+        "{w}×{h}"
+    );
+    let (w, h) = rendered.page_size(1);
+    assert!(h > w, "{w}×{h}");
     assert!(sizes[3].1 > sizes[3].0, "{sizes:?}");
     let at = src.find("Текст вдоль").unwrap();
     let a = rgost_core::output::anchor_at(rendered.anchors(), at).unwrap();
