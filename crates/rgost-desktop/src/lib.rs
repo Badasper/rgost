@@ -6,6 +6,7 @@
 
 mod app;
 pub mod model;
+pub mod syntax;
 pub mod worker;
 
 use std::path::PathBuf;

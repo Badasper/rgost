@@ -9,8 +9,8 @@ use std::path::Path;
 
 use rgost_core::diag::{Diagnostic, Span};
 use rgost_core::ir::{
-    Block, Container, Document, Figure, FigureWidth, Inline, List, Section, SectionKind, Table,
-    plain_text,
+    Block, Container, Document, Element, Figure, FigureWidth, Inline, List, Section, SectionKind,
+    Table,
 };
 use rgost_core::typography::bind_units;
 use rgost_core::{Mm, Profile, Pt};
@@ -263,14 +263,13 @@ impl<'a, 'src> Gen<'a, 'src> {
                     str_lit(&designation)
                 );
             }
-            SectionKind::Unnumbered if is_placeholder(s, "содержание") => {
+            SectionKind::Unnumbered(Some(Element::Contents)) if s.children.is_empty() => {
                 let _ = writeln!(self.out, "#toc(new-page: {new_page})[{title}]");
             }
-            SectionKind::Unnumbered if is_placeholder(s, "лист регистрации изменений") =>
-            {
+            SectionKind::Unnumbered(Some(Element::ChangeLog)) if s.children.is_empty() => {
                 let _ = writeln!(self.out, "#change-log(new-page: {new_page})[{title}]");
             }
-            SectionKind::Unnumbered => {
+            SectionKind::Unnumbered(_) => {
                 let _ = writeln!(self.out, "#unnumbered(new-page: {new_page})[{title}]");
             }
             SectionKind::Regular => {
@@ -463,10 +462,6 @@ fn collect_footnotes<'a, 'src>(
 
 /// Пустой раздел без номера с заданным заголовком — место для содержимого,
 /// которое rgost генерирует сам («Содержание», «Лист регистрации изменений»).
-fn is_placeholder(s: &Section<'_>, title: &str) -> bool {
-    s.children.is_empty() && plain_text(&s.title).trim().to_lowercase() == title
-}
-
 fn number_text(n: Option<&impl ToString>) -> String {
     n.map(ToString::to_string).unwrap_or_default()
 }

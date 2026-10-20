@@ -92,7 +92,8 @@ rgost desktop <doc.md>` — окно само сохранит PNG и закро
 `RGOST_DESKTOP_CLICK=страница:пункты` щёлкает по странице — на снимке видны подсветка блока и
 выделение исходника (FR-28) на одном уровне; `RGOST_DESKTOP_LINE=N-M` и `CLICK=4:200,4:350`
 (второй щелчок — с Shift) выделяют несколько блоков. Логика окна — в `model.rs` и `worker.rs`
-с тестами; положения блоков — тест `anchors_locate_blocks_on_pages` в `rgost-render`.
+с тестами, подсветка синтаксиса и парные элементы — `syntax.rs` (`RGOST_DESKTOP_LINE=N:C` —
+курсор в столбце C без выделения); положения блоков — тест `anchors_locate_blocks_on_pages` в `rgost-render`.
 
 ## Экспорт в Word
 

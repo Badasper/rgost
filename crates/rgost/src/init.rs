@@ -134,7 +134,7 @@ norm_control = "Фамилия И. О."
 approver = "Фамилия И. О."
 +++
 
-# Содержание {{.unnumbered}}
+# Содержание {{.content}}
 "#,
         code = kind.code(),
         title = kind.title(),
@@ -142,7 +142,7 @@ approver = "Фамилия И. О."
     for section in kind.sections() {
         out.push_str(&format!("\n# {section}\n\nТекст раздела.\n"));
     }
-    out.push_str("\n# Лист регистрации изменений {.unnumbered}\n");
+    out.push_str("\n# Лист регистрации изменений {.changelog}\n");
     out
 }
 

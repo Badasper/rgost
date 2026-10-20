@@ -172,7 +172,8 @@ fn dump_section(s: &Section<'_>, depth: usize, out: &mut String) {
                 number_or_dash(s.number.as_ref())
             )
         }
-        SectionKind::Unnumbered => "раздел без номера".to_owned(),
+        SectionKind::Unnumbered(None) => "раздел без номера".to_owned(),
+        SectionKind::Unnumbered(Some(e)) => format!("элемент .{}", e.class()),
         SectionKind::Regular => format!("раздел {}", number_or_dash(s.number.as_ref())),
     };
     line(

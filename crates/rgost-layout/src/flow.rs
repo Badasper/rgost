@@ -4,7 +4,7 @@
 //! надпись, поля без рамки), поэтому число страниц у движков сопоставимо.
 
 use rgost_core::diag::{Diagnostic, Span};
-use rgost_core::ir::{Block, Container, Document, List, Section, SectionKind, plain_text};
+use rgost_core::ir::{Block, Container, Document, Element, List, Section, SectionKind, plain_text};
 use rgost_core::{Mm, Profile, Pt};
 use rgost_fonts::Style;
 
@@ -333,13 +333,12 @@ impl Flow<'_, '_> {
                 content.extend(title);
                 self.heading(content, size, self.indent(), Align::Left);
             }
-            SectionKind::Unnumbered => {
+            SectionKind::Unnumbered(element) => {
                 if new_page {
                     self.new_page();
                 }
-                let name = plain_text(&s.title).trim().to_lowercase();
                 if s.children.is_empty()
-                    && (name == "содержание" || name == "лист регистрации изменений")
+                    && matches!(element, Some(Element::Contents | Element::ChangeLog))
                 {
                     self.diags.push(unsupported(
                         &format!("«{}» (шаги N3, N5)", plain_text(&s.title).trim()),

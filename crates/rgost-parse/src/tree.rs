@@ -1,7 +1,7 @@
 //! Плоский список → дерево разделов по уровням заголовков.
 
 use rgost_core::diag::Diagnostic;
-use rgost_core::ir::{AppendixStatus, Block, Label, Section, SectionKind};
+use rgost_core::ir::{AppendixStatus, Block, Element, Label, Section, SectionKind, plain_text};
 
 use crate::convert::{Flat, Heading, plain};
 
@@ -77,8 +77,25 @@ fn section<'src>(h: Heading<'src>, diags: &mut Vec<Diagnostic>) -> Section<'src>
             }
         };
         SectionKind::Appendix(status)
+    } else if let Some(element) = Element::ALL
+        .into_iter()
+        .find(|e| h.attrs.has_class(e.class()))
+    {
+        if h.level != 1 {
+            diags.push(Diagnostic::error(
+                "parse::element-level",
+                format!(
+                    "структурный элемент `.{}` должен быть заголовком первого уровня (`#`)",
+                    element.class()
+                ),
+                h.span,
+            ));
+        }
+        SectionKind::Unnumbered(Some(element))
     } else if h.attrs.has_class("unnumbered") {
-        SectionKind::Unnumbered
+        // Без класса элемента — по наименованию: «# Содержание {.unnumbered}»
+        // остаётся содержанием, как до появления классов.
+        SectionKind::Unnumbered(Element::from_title(&plain_text(&h.title)).filter(|_| h.level == 1))
     } else {
         SectionKind::Regular
     };

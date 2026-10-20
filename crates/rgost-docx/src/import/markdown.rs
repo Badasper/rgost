@@ -1415,9 +1415,14 @@ fn render(mut blocks: Vec<Block>, meta: &Meta, notes: &mut Notes) -> String {
                     label(&used, "sec", number)
                 ));
             }
-            Block::Unnumbered(t) => out.push_str(&format!("# {t} {{.unnumbered}}\n")),
-            Block::Toc => out.push_str("# Содержание {.unnumbered}\n"),
-            Block::ChangeLog => out.push_str("# Лист регистрации изменений {.unnumbered}\n"),
+            // Структурный элемент — своим классом, как приложение.
+            Block::Unnumbered(t) => {
+                let class = rgost_core::ir::Element::from_title(t)
+                    .map_or("unnumbered", rgost_core::ir::Element::class);
+                out.push_str(&format!("# {t} {{.{class}}}\n"));
+            }
+            Block::Toc => out.push_str("# Содержание {.content}\n"),
+            Block::ChangeLog => out.push_str("# Лист регистрации изменений {.changelog}\n"),
             Block::Appendix {
                 letter,
                 status,

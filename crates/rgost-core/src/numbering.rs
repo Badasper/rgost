@@ -162,7 +162,7 @@ impl Numberer {
         child_seq: &mut u32,
     ) -> Option<SectionNumber> {
         match (s.kind, parent) {
-            (SectionKind::Unnumbered, _) | (_, Parent::Unnumbered) => None,
+            (SectionKind::Unnumbered(_), _) | (_, Parent::Unnumbered) => None,
             (SectionKind::Appendix(_), _) => {
                 let designation = appendix_designation(self.appendices);
                 self.appendices += 1;

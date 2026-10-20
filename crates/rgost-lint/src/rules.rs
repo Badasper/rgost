@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use rgost_core::diag::{Diagnostic, Span};
-use rgost_core::ir::{Block, Inline, ObjectKind, SectionKind, plain_text};
+use rgost_core::ir::{Block, Element, Inline, ObjectKind, SectionKind, plain_text};
 
 use crate::lists;
 use crate::text;
@@ -560,7 +560,7 @@ impl Rule for ChangeLogLast {
         let body = &cx.doc.body;
         let is_log = |b: &Block<'_>| {
             matches!(b, Block::Section(s)
-                if plain_text(&s.title).trim().to_lowercase() == "лист регистрации изменений")
+                if s.kind == SectionKind::Unnumbered(Some(Element::ChangeLog)))
         };
         let Some(pos) = body.iter().position(is_log) else {
             return;
@@ -575,9 +575,7 @@ impl Rule for ChangeLogLast {
                     "лист регистрации изменений должен быть последним листом документа",
                     s.span,
                 )
-                .with_note(
-                    "перенесите раздел `# Лист регистрации изменений {.unnumbered}` в конец",
-                ),
+                .with_note("перенесите раздел `# Лист регистрации изменений {.changelog}` в конец"),
             );
         }
     }
@@ -831,7 +829,7 @@ mod tests {
 
     #[test]
     fn change_log_last() {
-        let log = "# Лист регистрации изменений {.unnumbered}\n";
+        let log = "# Лист регистрации изменений {.changelog}\n";
         assert_eq!(
             codes(&format!("{log}\n# Раздел\n")),
             ["gost::change-log-last"]

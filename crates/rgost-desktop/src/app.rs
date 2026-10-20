@@ -16,6 +16,7 @@ use crate::model::{
     DiskChange, Doc, anchor_rect, anchors_between, anchors_in, blocks_chars, byte_to_char,
     char_to_byte, line_char_range,
 };
+use crate::syntax::Kind;
 use crate::worker::{Event, Job, Worker};
 
 /// Кнопка панели форматирования.
@@ -137,6 +138,8 @@ pub struct App {
     sync_source: Option<usize>,
     /// Отладка: прокрутить страницы к листу N (как колесом).
     pending_pages_scroll: Option<usize>,
+    /// Подсветка синтаксиса последнего текста: хеш текста и куски.
+    syntax: Option<(u64, std::sync::Arc<crate::syntax::Highlight>)>,
     /// Замечание под правым щелчком — для контекстного меню.
     menu_problem: Option<usize>,
     /// Отладка: «щёлкнуть» по N-й проблеме (с 1), когда придёт вёрстка.
@@ -195,6 +198,7 @@ impl App {
             sync_source: None,
             pending_pages_scroll: None,
             menu_problem: None,
+            syntax: None,
             pending_problem: None,
             ask_on_close: false,
             watcher: None,
@@ -207,7 +211,13 @@ impl App {
         }
         // Отладка вместе со снимком: курсор на строку N исходника (или выделение
         // строк «N-M») либо щелчок по странице «страница:пункты от верха».
+        // «N:C» — курсор в столбце C строки N, без выделения.
         app.goto = std::env::var("RGOST_DESKTOP_LINE").ok().and_then(|v| {
+            if let Some((line, col)) = v.split_once(':') {
+                let (start, _) = line_char_range(&app.doc.text, line.parse().ok()?);
+                let at = start + col.parse::<usize>().ok()?;
+                return Some((at, at));
+            }
             let (from, to) = v.split_once('-').unwrap_or((&v, &v));
             let (start, _) = line_char_range(&app.doc.text, from.parse().ok()?);
             let (_, end) = line_char_range(&app.doc.text, to.parse().ok()?);
@@ -889,6 +899,7 @@ impl App {
         // Исходник прокручен к выделению программно — страницы за ним не едут.
         let mut revealed = false;
         let mut top_byte = None;
+        let mut source_clip = None;
         let area = egui::ScrollArea::both()
             .id_salt("source")
             .auto_shrink(false)
@@ -911,14 +922,24 @@ impl App {
                         .as_ref()
                         .map(|r| crate::model::marks(&self.doc.text, &r.diagnostics))
                         .unwrap_or_default();
-                    let text_color = ui.visuals().text_color();
+                    let palette = Palette::new(ui.visuals());
                     let (err, warn) = (err_color(ui), warn_color(ui));
+                    // Пара к элементу под курсором (не при выделении).
+                    let cursor = self.cursor.filter(|(a, b)| a == b).map(|(a, _)| a);
+                    let syntax = &mut self.syntax;
                     let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap: f32| {
+                        let text = buf.as_str();
+                        let highlight = cached_highlight(syntax, text);
+                        let pair = cursor
+                            .filter(|&c| c <= text.len())
+                            .and_then(|c| crate::syntax::pair_at(&highlight, text, c));
                         let job = underlined_job(
-                            buf.as_str(),
+                            text,
                             &underlines,
+                            &highlight.spans,
+                            pair,
                             &font,
-                            text_color,
+                            &palette,
                             (err, warn),
                             wrap,
                         );
@@ -1049,9 +1070,10 @@ impl App {
                             .pos_from_cursor(egui::text::CCursor::new(at))
                             .translate(output.galley_pos.to_vec2());
                         match level {
-                            Some(y) => ui.scroll_to_rect(
+                            Some(y) => ui.scroll_to_rect_animation(
                                 level_target(rect, y, ui.clip_rect()),
                                 Some(egui::Align::Min),
+                                egui::style::ScrollAnimation::none(),
                             ),
                             None => ui.scroll_to_rect(rect.expand(24.0), Some(egui::Align::Center)),
                         }
@@ -1077,8 +1099,21 @@ impl App {
                             .top()
                     });
                     // Отладка: прокрутка к строке, как колесом (курсор на месте).
-                    // Ждём вёрстку: без положений блоков страницам некуда ехать.
+                    // Ждём вёрстку (без положений блоков страницам некуда ехать)
+                    // и конца программных прокруток — иначе это не колесо.
+                    let settled = self.goto.is_none()
+                        // С RGOST_DESKTOP_LINE — после того, как курсор встал.
+                        && (std::env::var_os("RGOST_DESKTOP_LINE").is_none()
+                            || self.focus_y.is_some())
+                        && [self.sync_quiet_until, self.align_until]
+                            .iter()
+                            .flatten()
+                            .all(|&t| Instant::now() >= t);
+                    if !settled && self.pending_scroll_line.is_some() {
+                        ui.ctx().request_repaint();
+                    }
                     if !self.anchors.is_empty()
+                        && settled
                         && let Some(line) = self.pending_scroll_line.take()
                     {
                         let (start, _) = line_char_range(&self.doc.text, line);
@@ -1100,14 +1135,16 @@ impl App {
                         ui.scroll_to_rect(rect, Some(egui::Align::Min));
                         self.sync_quiet_until = Some(Instant::now() + Duration::from_millis(250));
                     }
+                    source_clip = Some(ui.clip_rect());
                     // Верхняя видимая строка исходника — для прокрутки страниц вслед.
                     let top = (ui.clip_rect().top() - output.galley_pos.y).max(0.0);
                     let at = output.galley.cursor_from_pos(egui::vec2(0.0, top));
                     top_byte = Some(char_to_byte(&self.doc.text, at.index.0));
                 });
             });
-        // Исходник прокрутили (колесом, полосой), а курсор не двигали: страницы
-        // едут к блоку верхней видимой строки — без подсветки, просто показать.
+        // Исходник прокрутили (колесом, полосой), а курсор не двигали. Выделенный
+        // блок виден — страницы держат его подсветку на том же уровне; не виден —
+        // едут к блоку верхней видимой строки.
         let offset = area.state.clamped_offset().y;
         let scrolled = (offset - self.source_offset).abs() > 0.5;
         self.source_offset = offset;
@@ -1115,7 +1152,13 @@ impl App {
             self.sync_quiet_until = Some(Instant::now() + Duration::from_millis(250));
         }
         let quiet = self.sync_quiet_until.is_some_and(|t| Instant::now() < t);
-        if scrolled
+        let focus_seen = self
+            .focus_y
+            .zip(source_clip)
+            .is_some_and(|(y, clip)| clip.y_range().contains(y));
+        if scrolled && !quiet && focus_seen {
+            self.align_until = Some(Instant::now() + Duration::from_millis(200));
+        } else if scrolled
             && !quiet
             && let Some(byte) = top_byte
         {
@@ -1196,6 +1239,8 @@ impl App {
         let mut drag = None;
         // Прямоугольники листов в окне — перевести точку окна в точку листа.
         let mut page_rects: Vec<egui::Rect> = Vec::new();
+        // Где в окне подсветка первого выделенного блока, если её видно.
+        let mut mark_y = None;
         // Какие страницы видны в этом кадре: только их и просим у потока вёрстки,
         // и только их текстуры держим в памяти.
         let mut visible: Vec<usize> = Vec::new();
@@ -1298,12 +1343,18 @@ impl App {
                                 0.0,
                                 color,
                             );
+                            if k == 0 {
+                                mark_y = Some(mark.top())
+                                    .filter(|&y| ui.clip_rect().y_range().contains(y));
+                            }
                             // Первый блок — на уровень его начала в исходнике.
                             if k == 0 && (scroll || aligning) {
                                 match focus_y {
-                                    Some(y) => ui.scroll_to_rect(
+                                    // Без анимации: подсветка идёт вровень с исходником.
+                                    Some(y) => ui.scroll_to_rect_animation(
                                         level_target(mark, y, ui.clip_rect()),
                                         Some(egui::Align::Min),
+                                        egui::style::ScrollAnimation::none(),
                                     ),
                                     None => ui.scroll_to_rect(mark, Some(egui::Align::Center)),
                                 }
@@ -1346,7 +1397,14 @@ impl App {
         let scrolled = (offset - self.pages_offset).abs() > 0.5;
         self.pages_offset = offset;
         let quiet = self.pages_quiet_until.is_some_and(|t| Instant::now() < t);
+        // Подсветку видно — исходник держит её блок на том же уровне.
         if scrolled
+            && !quiet
+            && let (Some(y), Some(first)) = (mark_y, focus.first())
+        {
+            self.reveal = Some(byte_to_char(&self.doc.text, first.offset));
+            self.reveal_level = Some(y);
+        } else if scrolled
             && !quiet
             && let Some((page, y)) = top_point
             && let Some(anchor) = rgost::anchor_at_point(&self.anchors, page, y)
@@ -1551,33 +1609,136 @@ fn problem_list(ui: &mut egui::Ui, report: &CheckReport) -> (Option<Problem>, Ve
     (action, rows)
 }
 
-/// Разметка исходника для `TextEdit`: подчёркивание мест замечаний цветом
-/// серьёзности. Места могли устареть на одну правку — берутся только те, что
-/// попадают в текст по границам символов.
+/// Цвета исходника — палитра gruvbox, тёмная или светлая по теме окна.
+struct Palette {
+    fg: Color32,
+    red: Color32,
+    green: Color32,
+    yellow: Color32,
+    blue: Color32,
+    purple: Color32,
+    aqua: Color32,
+    orange: Color32,
+    gray: Color32,
+    /// Фон парных элементов под курсором.
+    pair: Color32,
+}
+
+impl Palette {
+    fn new(visuals: &egui::Visuals) -> Self {
+        let c = Color32::from_rgb;
+        if visuals.dark_mode {
+            Self {
+                fg: c(0xeb, 0xdb, 0xb2),
+                red: c(0xfb, 0x49, 0x34),
+                green: c(0xb8, 0xbb, 0x26),
+                yellow: c(0xfa, 0xbd, 0x2f),
+                blue: c(0x83, 0xa5, 0x98),
+                purple: c(0xd3, 0x86, 0x9b),
+                aqua: c(0x8e, 0xc0, 0x7c),
+                orange: c(0xfe, 0x80, 0x19),
+                gray: c(0x92, 0x83, 0x74),
+                pair: c(0x66, 0x5c, 0x54),
+            }
+        } else {
+            Self {
+                fg: c(0x3c, 0x38, 0x36),
+                red: c(0x9d, 0x00, 0x06),
+                green: c(0x79, 0x74, 0x0e),
+                yellow: c(0xb5, 0x76, 0x14),
+                blue: c(0x07, 0x66, 0x78),
+                purple: c(0x8f, 0x3f, 0x71),
+                aqua: c(0x42, 0x7b, 0x58),
+                orange: c(0xaf, 0x3a, 0x03),
+                gray: c(0x92, 0x83, 0x74),
+                pair: c(0xd5, 0xc4, 0xa1),
+            }
+        }
+    }
+
+    fn color(&self, kind: Option<Kind>) -> Color32 {
+        match kind {
+            None => self.fg,
+            Some(Kind::Keyword) => self.red,
+            Some(Kind::Heading | Kind::Section | Kind::Footnote) => self.yellow,
+            Some(Kind::Class | Kind::Math) => self.purple,
+            Some(Kind::Attr | Kind::Ref) => self.aqua,
+            Some(Kind::Code | Kind::Str) => self.green,
+            Some(Kind::Marker) => self.orange,
+            Some(Kind::Link | Kind::Key) => self.blue,
+            Some(Kind::Comment | Kind::Punct) => self.gray,
+        }
+    }
+}
+
+/// Подсветка текста: пересчитывается, только когда текст изменился.
+fn cached_highlight(
+    cache: &mut Option<(u64, std::sync::Arc<crate::syntax::Highlight>)>,
+    text: &str,
+) -> std::sync::Arc<crate::syntax::Highlight> {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    let key = hasher.finish();
+    match cache {
+        Some((k, h)) if *k == key => h.clone(),
+        _ => {
+            let h = std::sync::Arc::new(crate::syntax::highlight(text));
+            *cache = Some((key, h.clone()));
+            h
+        }
+    }
+}
+
+/// Текст исходника для поля ввода: цвета синтаксиса, фон парных элементов
+/// под курсором, подчёркнутые места замечаний.
+#[allow(clippy::too_many_arguments)]
 fn underlined_job(
     text: &str,
     marks: &[crate::model::Mark],
+    spans: &[(std::ops::Range<usize>, Kind)],
+    pair: Option<(std::ops::Range<usize>, std::ops::Range<usize>)>,
     font: &egui::FontId,
-    color: Color32,
+    palette: &Palette,
     (err, warn): (Color32, Color32),
     wrap: f32,
 ) -> egui::text::LayoutJob {
+    let fits = |r: &std::ops::Range<usize>| {
+        r.end <= text.len() && text.is_char_boundary(r.start) && text.is_char_boundary(r.end)
+    };
     let mut cuts: Vec<usize> = vec![0, text.len()];
-    for m in marks {
-        if m.range.end <= text.len()
-            && text.is_char_boundary(m.range.start)
-            && text.is_char_boundary(m.range.end)
-        {
-            cuts.extend([m.range.start, m.range.end]);
-        }
+    for m in marks.iter().filter(|m| fits(&m.range)) {
+        cuts.extend([m.range.start, m.range.end]);
+    }
+    for (r, _) in spans.iter().filter(|(r, _)| fits(r)) {
+        cuts.extend([r.start, r.end]);
+    }
+    let pair: Vec<std::ops::Range<usize>> = pair
+        .map(|(a, b)| vec![a, b])
+        .unwrap_or_default()
+        .into_iter()
+        .filter(fits)
+        .collect();
+    for r in &pair {
+        cuts.extend([r.start, r.end]);
     }
     cuts.sort_unstable();
     cuts.dedup();
     let mut job = egui::text::LayoutJob::default();
     job.wrap.max_width = wrap;
-    for pair in cuts.windows(2) {
-        let (a, b) = (pair[0], pair[1]);
-        let mut format = egui::TextFormat::simple(font.clone(), color);
+    for cut in cuts.windows(2) {
+        let (a, b) = (cut[0], cut[1]);
+        // Куски не пересекаются и идут по порядку: последний начавшийся до `a`.
+        let i = spans.partition_point(|(r, _)| r.start <= a);
+        let kind = i
+            .checked_sub(1)
+            .map(|i| &spans[i])
+            .filter(|(r, _)| b <= r.end)
+            .map(|(_, k)| *k);
+        let mut format = egui::TextFormat::simple(font.clone(), palette.color(kind));
+        if pair.iter().any(|r| r.start <= a && b <= r.end) {
+            format.background = palette.pair;
+        }
         let covering = marks
             .iter()
             .filter(|m| m.range.start <= a && b <= m.range.end);

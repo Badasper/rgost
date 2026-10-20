@@ -74,10 +74,115 @@ pub struct Section<'src> {
 pub enum SectionKind {
     /// Нумеруемый раздел.
     Regular,
-    /// Раздел без номера (`{.unnumbered}`): содержание, лист регистрации и т. п.
-    Unnumbered,
+    /// Раздел без номера (`{.unnumbered}` или класс структурного элемента:
+    /// `{.content}`, `{.intro}`…); вид элемента — если он задан.
+    Unnumbered(Option<Element>),
     /// Приложение (`{.appendix status=...}`).
     Appendix(Option<AppendixStatus>),
+}
+
+/// Структурный элемент документа без номера — как приложение, задаётся
+/// классом заголовка: `# Содержание {.content}`. Вид определяет, что rgost
+/// делает с разделом: содержание собирает сам, лист регистрации изменений —
+/// таблицей, остальные выводит заголовком без номера с нового листа.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Element {
+    /// Содержание (собирается автоматически).
+    Contents,
+    /// Реферат.
+    Abstract,
+    /// Список исполнителей.
+    Performers,
+    /// Термины и определения.
+    Terms,
+    /// Перечень сокращений и обозначений.
+    Abbreviations,
+    /// Введение.
+    Intro,
+    /// Заключение.
+    Conclusion,
+    /// Список использованных источников.
+    References,
+    /// Лист регистрации изменений (таблица по ГОСТ Р 2.503).
+    ChangeLog,
+}
+
+impl Element {
+    /// Все виды — в порядке, в каком они обычно идут в документе.
+    pub const ALL: [Element; 9] = [
+        Self::Abstract,
+        Self::Performers,
+        Self::Contents,
+        Self::Terms,
+        Self::Abbreviations,
+        Self::Intro,
+        Self::Conclusion,
+        Self::References,
+        Self::ChangeLog,
+    ];
+
+    /// Класс в заголовке: `content` для `{.content}`.
+    pub fn class(self) -> &'static str {
+        match self {
+            Self::Contents => "content",
+            Self::Abstract => "abstract",
+            Self::Performers => "performers",
+            Self::Terms => "terms",
+            Self::Abbreviations => "abbreviations",
+            Self::Intro => "intro",
+            Self::Conclusion => "conclusion",
+            Self::References => "references",
+            Self::ChangeLog => "changelog",
+        }
+    }
+
+    /// Вид по классу заголовка.
+    pub fn from_class(class: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|e| e.class() == class)
+    }
+
+    /// Обычное наименование элемента.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Contents => "Содержание",
+            Self::Abstract => "Реферат",
+            Self::Performers => "Список исполнителей",
+            Self::Terms => "Термины и определения",
+            Self::Abbreviations => "Перечень сокращений и обозначений",
+            Self::Intro => "Введение",
+            Self::Conclusion => "Заключение",
+            Self::References => "Список использованных источников",
+            Self::ChangeLog => "Лист регистрации изменений",
+        }
+    }
+
+    /// Вид по наименованию (без учёта регистра и лишних пробелов) — для
+    /// документов, где элемент помечен только `{.unnumbered}`, и для импорта.
+    pub fn from_title(title: &str) -> Option<Self> {
+        let t = title
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        match t.as_str() {
+            "содержание" | "оглавление" => Some(Self::Contents),
+            "реферат" | "abstract" => Some(Self::Abstract),
+            "список исполнителей" => Some(Self::Performers),
+            "термины и определения" => Some(Self::Terms),
+            "перечень сокращений и обозначений"
+            | "перечень сокращений"
+            | "определения, обозначения и сокращения" => {
+                Some(Self::Abbreviations)
+            }
+            "введение" => Some(Self::Intro),
+            "заключение" => Some(Self::Conclusion),
+            "список использованных источников" | "список литературы" | "библиография" => {
+                Some(Self::References)
+            }
+            "лист регистрации изменений" => Some(Self::ChangeLog),
+            _ => None,
+        }
+    }
 }
 
 /// Статус приложения (п. 6.3.2, 6.3.4).

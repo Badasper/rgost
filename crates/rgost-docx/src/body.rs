@@ -10,8 +10,8 @@ use std::path::Path;
 use rgost_core::Profile;
 use rgost_core::diag::{Diagnostic, Span};
 use rgost_core::ir::{
-    Block, Container, Document, Figure, Formula, Inline, List, Section, SectionKind, Table,
-    plain_text,
+    Block, Container, Document, Element, Figure, Formula, Inline, List, Section, SectionKind,
+    Table, plain_text,
 };
 use rgost_core::typography::bind_units;
 
@@ -202,16 +202,14 @@ impl<'a, 'src> Builder<'a, 'src> {
                     r#"<w:p><w:pPr><w:pStyle w:val="Heading{level}"/>{page_break}</w:pPr>{number}{title}</w:p>"#
                 ));
             }
-            SectionKind::Unnumbered => {
-                let name = plain_text(&s.title).trim().to_lowercase();
+            SectionKind::Unnumbered(element) => {
                 self.out.push_str(&format!(
                     r#"<w:p><w:pPr><w:pStyle w:val="Unnumbered"/>{page_break}</w:pPr>{title}</w:p>"#
                 ));
-                if s.children.is_empty() && name == "содержание" {
-                    self.toc();
-                } else if s.children.is_empty() && name == "лист регистрации изменений"
-                {
-                    self.change_log();
+                match element {
+                    Some(Element::Contents) if s.children.is_empty() => self.toc(),
+                    Some(Element::ChangeLog) if s.children.is_empty() => self.change_log(),
+                    _ => {}
                 }
             }
             SectionKind::Appendix(status) => {
