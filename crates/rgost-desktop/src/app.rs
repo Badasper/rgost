@@ -107,6 +107,14 @@ pub struct App {
     sync_quiet_until: Option<Instant>,
     /// Отладка: прокрутить исходник к строке (как колесом, без курсора).
     pending_scroll_line: Option<usize>,
+    /// Прокрутка страниц в прошлом кадре — заметить прокрутку колесом.
+    pages_offset: f32,
+    /// До этого момента прокрутка страниц — программная: исходник за ней не едет.
+    pages_quiet_until: Option<Instant>,
+    /// Прокрутить исходник к байту (вслед за прокруткой страниц).
+    sync_source: Option<usize>,
+    /// Отладка: прокрутить страницы к листу N (как колесом).
+    pending_pages_scroll: Option<usize>,
     /// Замечание под правым щелчком — для контекстного меню.
     menu_problem: Option<usize>,
     /// Отладка: «щёлкнуть» по N-й проблеме (с 1), когда придёт вёрстка.
@@ -154,6 +162,10 @@ impl App {
             sync_pages: None,
             sync_quiet_until: None,
             pending_scroll_line: None,
+            pages_offset: 0.0,
+            pages_quiet_until: None,
+            sync_source: None,
+            pending_pages_scroll: None,
             menu_problem: None,
             pending_problem: None,
             ask_on_close: false,
@@ -171,6 +183,9 @@ impl App {
             .ok()
             .and_then(|n| n.parse().ok())
             .map(|line| line_char_range(&app.doc.text, line));
+        app.pending_pages_scroll = std::env::var("RGOST_DESKTOP_PAGES_SCROLL")
+            .ok()
+            .and_then(|n| n.parse().ok());
         app.pending_scroll_line = std::env::var("RGOST_DESKTOP_SCROLL")
             .ok()
             .and_then(|n| n.parse().ok());
@@ -990,6 +1005,18 @@ impl App {
                             .translate(output.galley_pos.to_vec2());
                         ui.scroll_to_rect(rect, Some(egui::Align::Min));
                     }
+                    // Вслед за прокруткой страниц: начало их верхнего блока — к
+                    // верху исходника. Эта прокрутка — не пользователя: страницы
+                    // за ней обратно не едут.
+                    if let Some(byte) = self.sync_source.take() {
+                        let at = byte_to_char(&self.doc.text, byte);
+                        let rect = output
+                            .galley
+                            .pos_from_cursor(egui::text::CCursor::new(at))
+                            .translate(output.galley_pos.to_vec2());
+                        ui.scroll_to_rect(rect, Some(egui::Align::Min));
+                        self.sync_quiet_until = Some(Instant::now() + Duration::from_millis(250));
+                    }
                     // Верхняя видимая строка исходника — для прокрутки страниц вслед.
                     let top = (ui.clip_rect().top() - output.galley_pos.y).max(0.0);
                     let at = output.galley.cursor_from_pos(egui::vec2(0.0, top));
@@ -1010,6 +1037,7 @@ impl App {
             && let Some(byte) = top_byte
         {
             self.sync_pages = rgost::anchor_at(&self.anchors, byte).copied();
+            self.pages_quiet_until = Some(Instant::now() + Duration::from_millis(250));
         }
     }
 
@@ -1046,7 +1074,14 @@ impl App {
         // Какие страницы видны в этом кадре: только их и просим у потока вёрстки,
         // и только их текстуры держим в памяти.
         let mut visible: Vec<usize> = Vec::new();
-        egui::ScrollArea::vertical()
+        let programmatic = scroll || sync.is_some();
+        let mut jump_to_page = self
+            .pending_pages_scroll
+            .filter(|_| !self.anchors.is_empty());
+        let mut jumped = false;
+        // Точка вверху панели: страница и пункты от верха листа.
+        let mut top_point: Option<(usize, f32)> = None;
+        let area = egui::ScrollArea::vertical()
             .id_salt("pages")
             .auto_shrink(false)
             .show(ui, |ui| {
@@ -1085,6 +1120,16 @@ impl App {
                                 rect
                             }
                         };
+                        let scale_here = rect.width() / page_pt;
+                        if top_point.is_none() && rect.bottom() > ui.clip_rect().top() {
+                            let y = (ui.clip_rect().top() - rect.top()).max(0.0) / scale_here;
+                            top_point = Some((i + 1, y));
+                        }
+                        if jump_to_page == Some(i + 1) {
+                            ui.scroll_to_rect(rect, Some(egui::Align::Min));
+                            jump_to_page = None;
+                            jumped = true;
+                        }
                         // Прокрутка вслед за исходником: верх блока — к верху панели.
                         if let Some(anchor) = sync.filter(|a| a.page == i + 1) {
                             let scale = rect.width() / page_pt;
@@ -1143,6 +1188,24 @@ impl App {
             });
         // Страницы ещё не пришли — прокрутим, когда появятся.
         self.scroll_to_focus |= scroll;
+        if jumped {
+            self.pending_pages_scroll = None;
+        }
+        // Страницы прокрутили колесом: исходник едет к блоку вверху панели.
+        if programmatic {
+            self.pages_quiet_until = Some(Instant::now() + Duration::from_millis(250));
+        }
+        let offset = area.state.clamped_offset().y;
+        let scrolled = (offset - self.pages_offset).abs() > 0.5;
+        self.pages_offset = offset;
+        let quiet = self.pages_quiet_until.is_some_and(|t| Instant::now() < t);
+        if scrolled
+            && !quiet
+            && let Some((page, y)) = top_point
+            && let Some(anchor) = rgost::anchor_at_point(&self.anchors, page, y)
+        {
+            self.sync_source = Some(anchor.offset);
+        }
         if let Some((page, y)) = clicked {
             self.select_on_page(page, y);
         }
